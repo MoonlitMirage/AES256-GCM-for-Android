@@ -4,10 +4,7 @@ import java.security.GeneralSecurityException
 import java.security.SecureRandom
 import javax.crypto.Cipher
 import javax.crypto.SecretKey
-import javax.crypto.SecretKeyFactory
 import javax.crypto.spec.GCMParameterSpec
-import javax.crypto.spec.PBEKeySpec
-import javax.crypto.spec.SecretKeySpec
 
 /**
  * AES-256-GCM 字符串加解密。
@@ -21,22 +18,15 @@ import javax.crypto.spec.SecretKeySpec
  */
 object AesGcmCipher {
 
-    private const val TRANSFORMATION = "AES/GCM/NoPadding"
-    private const val KEY_BITS = 256
-    private const val SALT_BYTES = 16
-    private const val IV_BYTES = 12
-    private const val TAG_BITS = 128
-    private const val PBKDF2_ITERATIONS = 600_000
-
     private val secureRandom = SecureRandom()
 
     /** 加密：明文 + 密钥 -> Base64 密文 */
     fun encrypt(plaintext: String, password: String): String {
-        val salt = ByteArray(SALT_BYTES).also { secureRandom.nextBytes(it) }
+        val salt = ByteArray(CryptoSpec.SALT_BYTES).also { secureRandom.nextBytes(it) }
         val key = deriveKey(password, salt)
-        val iv = ByteArray(IV_BYTES).also { secureRandom.nextBytes(it) }
-        val cipher = Cipher.getInstance(TRANSFORMATION)
-        cipher.init(Cipher.ENCRYPT_MODE, key, GCMParameterSpec(TAG_BITS, iv))
+        val iv = ByteArray(CryptoSpec.IV_BYTES).also { secureRandom.nextBytes(it) }
+        val cipher = Cipher.getInstance(CryptoSpec.TRANSFORMATION)
+        cipher.init(Cipher.ENCRYPT_MODE, key, GCMParameterSpec(CryptoSpec.TAG_BITS, iv))
         val encrypted = cipher.doFinal(plaintext.toByteArray(Charsets.UTF_8))
         return Base64Util.encode(salt + iv + encrypted)
     }
@@ -48,16 +38,16 @@ object AesGcmCipher {
         } catch (e: IllegalArgumentException) {
             throw IllegalArgumentException("无效的密文格式")
         }
-        if (data.size < SALT_BYTES + IV_BYTES + 1) {
+        if (data.size < CryptoSpec.SALT_BYTES + CryptoSpec.IV_BYTES + 1) {
             throw IllegalArgumentException("无效的密文格式")
         }
-        val salt = data.copyOfRange(0, SALT_BYTES)
-        val iv = data.copyOfRange(SALT_BYTES, SALT_BYTES + IV_BYTES)
-        val encrypted = data.copyOfRange(SALT_BYTES + IV_BYTES, data.size)
+        val salt = data.copyOfRange(0, CryptoSpec.SALT_BYTES)
+        val iv = data.copyOfRange(CryptoSpec.SALT_BYTES, CryptoSpec.SALT_BYTES + CryptoSpec.IV_BYTES)
+        val encrypted = data.copyOfRange(CryptoSpec.SALT_BYTES + CryptoSpec.IV_BYTES, data.size)
 
         val key = deriveKey(password, salt)
-        val cipher = Cipher.getInstance(TRANSFORMATION)
-        cipher.init(Cipher.DECRYPT_MODE, key, GCMParameterSpec(TAG_BITS, iv))
+        val cipher = Cipher.getInstance(CryptoSpec.TRANSFORMATION)
+        cipher.init(Cipher.DECRYPT_MODE, key, GCMParameterSpec(CryptoSpec.TAG_BITS, iv))
         val plain = try {
             cipher.doFinal(encrypted)
         } catch (e: GeneralSecurityException) {
@@ -67,8 +57,6 @@ object AesGcmCipher {
     }
 
     private fun deriveKey(password: String, salt: ByteArray): SecretKey {
-        val spec = PBEKeySpec(password.toCharArray(), salt, PBKDF2_ITERATIONS, KEY_BITS)
-        val factory = SecretKeyFactory.getInstance("PBKDF2WithHmacSHA256")
-        return SecretKeySpec(factory.generateSecret(spec).encoded, "AES")
+        return KeyDerivation.deriveAesKey(password, salt)
     }
 }

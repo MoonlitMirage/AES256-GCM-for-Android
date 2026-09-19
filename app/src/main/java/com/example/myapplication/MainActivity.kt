@@ -4,9 +4,13 @@ import android.content.ClipData
 import android.content.ClipboardManager
 import android.content.Context
 import android.content.Intent
+import android.os.Build
 import android.os.Bundle
+import android.os.Handler
+import android.os.Looper
 import android.provider.OpenableColumns
 import android.view.View
+import android.view.WindowManager
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.appcompat.app.AppCompatActivity
 import androidx.core.view.ViewCompat
@@ -21,8 +25,10 @@ import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
+import java.io.ByteArrayOutputStream
 import java.io.ByteArrayInputStream
 import java.io.IOException
+import java.io.InputStream
 
 /**
  * 主界面：
@@ -33,6 +39,9 @@ import java.io.IOException
 class MainActivity : AppCompatActivity() {
 
     private lateinit var binding: ActivityMainBinding
+
+    private val clipboardHandler = Handler(Looper.getMainLooper())
+    private var clearClipboardRunnable: Runnable? = null
 
     /** 加解密进行中标志：防止重复点击同时触发多个 PBKDF2 计算 */
     private var processing = false
@@ -111,6 +120,7 @@ class MainActivity : AppCompatActivity() {
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
+        window.setFlags(WindowManager.LayoutParams.FLAG_SECURE, WindowManager.LayoutParams.FLAG_SECURE)
         binding = ActivityMainBinding.inflate(layoutInflater)
         setContentView(binding.root)
         applyStatusBarInset()
@@ -210,7 +220,7 @@ class MainActivity : AppCompatActivity() {
                 encryptFileToBase64(file, key)
             }
         } else {
-            val plain = binding.inputEdit.text?.toString().orEmpty().trim()
+            val plain = binding.inputEdit.text?.toString().orEmpty()
             if (plain.isEmpty()) {
                 showMsg(R.string.msg_need_content)
                 return
@@ -346,17 +356,18 @@ class MainActivity : AppCompatActivity() {
         loadingSnackbar = Snackbar.make(binding.root, R.string.msg_file_loading, Snackbar.LENGTH_INDEFINITE)
         loadingSnackbar?.show()
         lifecycleScope.launch {
-            val text = runCatching {
+            val result = runCatching {
                 withContext(Dispatchers.IO) {
                     contentResolver.openInputStream(uri)?.use { input ->
-                        input.bufferedReader(Charsets.UTF_8).readText()
-                    }
+                        readUtf8Limited(input, maxFileBytes)
+                    } ?: throw IOException("无法打开文件")
                 }
-            }.getOrNull()
+            }
+            val text = result.getOrNull()
             if (text.isNullOrEmpty()) {
                 loadingSnackbar?.dismiss()
                 loadingSnackbar = null
-                showMsg(R.string.msg_file_read_fail)
+                showMsg(result.exceptionOrNull()?.message ?: getString(R.string.msg_file_read_fail))
             } else {
                 // 分块渐进填充：避免一次性 setText 大文本卡死主线程（加载提示全程可见）
                 fillTextGradually(target, text)
@@ -413,17 +424,24 @@ class MainActivity : AppCompatActivity() {
         lifecycleScope.launch {
             val result = runCatching {
                 withContext(Dispatchers.IO) {
-                    val ins = contentResolver.openInputStream(input)
-                    val outs = contentResolver.openOutputStream(output)
-                    if (ins == null || outs == null) {
-                        throw IOException("无法打开文件")
-                    }
-                    try {
-                        if (encrypt) FileCipher.encryptFile(ins, outs, key)
-                        else FileCipher.decryptFile(ins, outs, key)
-                    } finally {
-                        ins.close()
-                        outs.close()
+                    if (encrypt) {
+                        val ins = contentResolver.openInputStream(input) ?: throw IOException("无法打开文件")
+                        ins.use { inputStream ->
+                            val outs = contentResolver.openOutputStream(output) ?: throw IOException("无法保存文件")
+                            outs.use { outputStream ->
+                                FileCipher.encryptFile(inputStream, outputStream, key)
+                            }
+                        }
+                    } else {
+                        FileCipher.decryptFile(
+                            openInput = {
+                                contentResolver.openInputStream(input) ?: throw IOException("无法打开文件")
+                            },
+                            openOutput = {
+                                contentResolver.openOutputStream(output) ?: throw IOException("无法保存文件")
+                            },
+                            password = key
+                        )
                     }
                 }
             }
@@ -432,7 +450,7 @@ class MainActivity : AppCompatActivity() {
             result.onSuccess {
                 showMsg(if (encrypt) R.string.msg_file_encrypted else R.string.msg_file_decrypted)
             }.onFailure { e ->
-                showMsg(e.message ?: getString(R.string.msg_encrypt_fail))
+                showMsg(e.message ?: getString(if (encrypt) R.string.msg_encrypt_fail else R.string.msg_decrypt_fail))
             }
         }
     }
@@ -486,9 +504,15 @@ class MainActivity : AppCompatActivity() {
         lifecycleScope.launch {
             val result = runCatching {
                 withContext(Dispatchers.IO) {
-                    val ins = contentResolver.openInputStream(file) ?: throw IOException("无法打开文件")
-                    val bos = java.io.ByteArrayOutputStream()
-                    ins.use { FileCipher.decryptFile(it, bos, key) }
+                    val bos = ByteArrayOutputStream()
+                    FileCipher.decryptFile(
+                        openInput = {
+                            contentResolver.openInputStream(file) ?: throw IOException("无法打开文件")
+                        },
+                        openOutput = { bos },
+                        password = key,
+                        maxPlaintextBytes = maxFileBytes
+                    )
                     bos.toString(Charsets.UTF_8.name())
                 }
             }
@@ -496,12 +520,8 @@ class MainActivity : AppCompatActivity() {
             loadingSnackbar?.dismiss()
             loadingSnackbar = null
             result.onSuccess { plain ->
-                if (plain.length > maxFileBytes) {
-                    showMsg(getString(R.string.msg_file_too_large, plain.length / 1024, maxFileBytes / 1024))
-                } else {
-                    binding.inputEdit.setText(plain)
-                    showMsg(R.string.msg_decrypted)
-                }
+                binding.inputEdit.setText(plain)
+                showMsg(R.string.msg_decrypted)
             }.onFailure { e ->
                 showMsg(e.message ?: getString(R.string.msg_decrypt_fail))
             }
@@ -516,11 +536,8 @@ class MainActivity : AppCompatActivity() {
         lifecycleScope.launch {
             val result = runCatching {
                 val text = withContext(Dispatchers.IO) {
-                    contentResolver.openInputStream(file)?.use { it.bufferedReader(Charsets.UTF_8).readText() }
+                    contentResolver.openInputStream(file)?.use { readUtf8Limited(it, maxFileBytes) }
                 } ?: throw IOException("无法打开文件")
-                if (text.length > maxFileBytes) {
-                    throw IllegalArgumentException(getString(R.string.msg_file_too_large, text.length / 1024, maxFileBytes / 1024))
-                }
                 withContext(Dispatchers.Default) { AesGcmCipher.encrypt(text, key) }
             }
             setProcessing(false)
@@ -555,6 +572,7 @@ class MainActivity : AppCompatActivity() {
             return
         }
         copyToClipboard(plain)
+        scheduleClipboardClear(plain)
         showMsg(R.string.msg_copied)
     }
 
@@ -607,9 +625,62 @@ class MainActivity : AppCompatActivity() {
             ?.toString()
     }
 
+    /** 只清理本应用刚复制的明文；期间若剪贴板已被别的内容替换则不动。 */
+    private fun scheduleClipboardClear(text: String) {
+        clearClipboardRunnable?.let { clipboardHandler.removeCallbacks(it) }
+        val runnable = Runnable {
+            clearClipboardRunnable = null
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.P) {
+                val stillOwned = runCatching { clipboardText() == text }.getOrDefault(false)
+                if (stillOwned) {
+                    runCatching {
+                        val cm = getSystemService(Context.CLIPBOARD_SERVICE) as ClipboardManager
+                        cm.clearPrimaryClip()
+                    }
+                }
+            }
+        }
+        clearClipboardRunnable = runnable
+        clipboardHandler.postDelayed(runnable, CLIPBOARD_CLEAR_DELAY_MS)
+    }
+
+    /** 读取 UTF-8 文本并强制字节上限，避免先整份读入内存再检查大小。 */
+    private fun readUtf8Limited(input: InputStream, maxBytes: Long): String {
+        val out = ByteArrayOutputStream()
+        val buffer = ByteArray(16 * 1024)
+        var total = 0L
+        while (true) {
+            val read = input.read(buffer)
+            if (read < 0) break
+            if (read == 0) continue
+            total += read
+            if (total > maxBytes) {
+                throw IllegalArgumentException(
+                    getString(
+                        R.string.msg_file_too_large,
+                        (total + 1023) / 1024,
+                        maxBytes / 1024
+                    )
+                )
+            }
+            out.write(buffer, 0, read)
+        }
+        return out.toString(Charsets.UTF_8.name())
+    }
+
+    override fun onDestroy() {
+        clearClipboardRunnable?.let { clipboardHandler.removeCallbacks(it) }
+        clearClipboardRunnable = null
+        super.onDestroy()
+    }
+
     private fun showMsg(resId: Int) = showMsg(getString(resId))
 
     private fun showMsg(msg: String) {
         Snackbar.make(binding.root, msg, Snackbar.LENGTH_SHORT).show()
+    }
+
+    companion object {
+        private const val CLIPBOARD_CLEAR_DELAY_MS = 60_000L
     }
 }

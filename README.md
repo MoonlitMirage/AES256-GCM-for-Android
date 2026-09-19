@@ -1,0 +1,94 @@
+[English](README.md) | [简体中文](README.zh-CN.md)
+# AES256-GCM for Android
+
+A small AES-256-GCM encryption tool for Android. Works with both text and files.
+
+## Features
+
+**Text mode**
+- Plaintext + password → Base64 ciphertext, ready to paste into any chat app
+- Ciphertext + password → plaintext
+- One-tap copy, paste, clear; leading/trailing whitespace and newlines in plaintext are preserved
+
+**File mode**
+- New `CYG2` files use 64 KiB authenticated chunks: streaming, bounded memory, responsive UI
+- Legacy `CYPT` files remain decryptable (read-only compatibility, 64 MiB total file limit)
+- Export as `.bin` (ciphertext) or `.txt` (plaintext); text files over 1 MiB are not loaded into the editor
+
+## Cryptography
+
+- **Key derivation**: PBKDF2-HMAC-SHA256, 600,000 iterations, random 16-byte salt
+- **Text mode**: AES-256-GCM, 128-bit tag, random 12-byte IV, one authenticated message
+- **File mode v2**: AES-256-GCM in chunks of at most 64 KiB; a unique nonce per chunk is derived from a random baseNonce and the chunk index; AAD binds the full header, chunk index and final-chunk flag
+- **Integrity**: wrong password, tampering, truncation, reordering, replacement or deletion of chunks fails explicitly; plaintext is not written before authentication succeeds
+- **Compatibility**: existing text ciphertext and legacy `CYPT` files remain decryptable; new files never use the legacy format
+
+## Ciphertext Format
+
+**Text mode (before Base64)**
+
+```
+[Salt 16B][IV 12B][ciphertext + GCM tag 16B]
+```
+
+**File mode (new `CYG2`)**
+
+```
+[Magic "CYG2" 4B][Salt 16B][BaseNonce 12B][repeated (ciphertext + GCM tag 16B)]...
+```
+
+See [FORMAT.md](FORMAT.md) for the complete chunk/AAD rules, legacy format and known-answer vectors.
+
+## Security Notes
+
+- **Passphrase strength is the practical limit**: ciphertext can be guessed offline indefinitely; 600,000 PBKDF2 iterations do not save weak passwords or numeric PINs. Use a high-entropy passphrase or random key file.
+- The key field is never copied to the clipboard by the app. Manually copying plaintext puts it on the shared system clipboard; on API 28+ the app attempts to clear it after 60 seconds only if it still holds that exact copied plaintext.
+- The main screen uses `FLAG_SECURE` to block screenshots/recents thumbnails and the app requests no network permission.
+- The tool cannot defend a rooted/compromised device, malicious IMEs or an unlocked device controlled by someone else.
+- Lost passwords cannot be recovered: there is no backdoor and no backup.
+
+## Tech Stack
+
+- Kotlin
+- AndroidX AppCompat + View Binding
+- Kotlin Coroutines
+- Minimum Android 8.0 (API 26) — the minimum Android version providing `PBKDF2WithHmacSHA256`
+
+## Project Layout
+
+```
+app/src/main/java/com/example/myapplication/
+├── MainActivity.kt          Main screen, document picker, clipboard cleanup
+├── SettingsActivity.kt      Settings (file-mode toggles)
+└── crypto/
+    ├── CryptoSpec.kt        Shared parameters + PBKDF2 (clears temporary copies)
+    ├── AesGcmCipher.kt      Text encryption
+    ├── FileCipher.kt        CYG2 chunked streaming encryption / legacy CYPT read-only
+    └── Base64Util.kt        Strict RFC 4648 Base64 implementation
+```
+
+## Build
+
+```bash
+git clone https://github.com/MoonlitMirage/AES256-GCM-for-Android.git
+cd AES256-GCM-for-Android
+./gradlew assembleDebug
+```
+
+Or just open it in Android Studio and hit Run. Pure-JVM unit tests cover Base64, text encryption, file chunking/tampering/truncation/limits, legacy compatibility and known-answer vectors (19 tests).
+
+## Notes
+
+**Why this exists**
+
+Privacy is a basic right, not a privilege you apply for.
+
+This project turns AES-256-GCM into something an ordinary person can use on Android: type a sentence, get a string of ciphertext, send it. The other side types the same password, and the original text comes back.
+
+**Use it lawfully**
+
+Encryption is neutral. Make sure you have the right to handle the content you send, and follow the laws of your jurisdiction. The author is not responsible for how users apply this tool.
+
+## License
+
+MIT
