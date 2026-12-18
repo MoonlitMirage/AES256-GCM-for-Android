@@ -1,8 +1,8 @@
-package com.example.myapplication
+package io.github.moonlitmirage.aes256
 
-import com.example.myapplication.crypto.AesGcmCipher
-import com.example.myapplication.crypto.CryptoSpec
-import com.example.myapplication.crypto.FileCipher
+import io.github.moonlitmirage.aes256.crypto.AesGcmCipher
+import io.github.moonlitmirage.aes256.crypto.CryptoSpec
+import io.github.moonlitmirage.aes256.crypto.FileCipher
 import org.junit.Assert.assertArrayEquals
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse

@@ -53,11 +53,12 @@ See [FORMAT.md](FORMAT.md) for the complete chunk/AAD rules, legacy format and k
 - AndroidX AppCompat + View Binding
 - Kotlin Coroutines
 - Minimum Android 8.0 (API 26) — the minimum Android version providing `PBKDF2WithHmacSHA256`
+- Application ID / namespace: `io.github.moonlitmirage.aes256`
 
 ## Project Layout
 
 ```
-app/src/main/java/com/example/myapplication/
+app/src/main/java/io/github/moonlitmirage/aes256/
 ├── MainActivity.kt          Main screen, document picker, clipboard cleanup
 ├── SettingsActivity.kt      Settings (file-mode toggles)
 └── crypto/

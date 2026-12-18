@@ -1,4 +1,4 @@
-package com.example.myapplication.crypto
+package io.github.moonlitmirage.aes256.crypto
 
 import java.security.GeneralSecurityException
 import java.security.SecureRandom

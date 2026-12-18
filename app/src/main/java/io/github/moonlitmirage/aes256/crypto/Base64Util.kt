@@ -1,4 +1,4 @@
-package com.example.myapplication.crypto
+package io.github.moonlitmirage.aes256.crypto
 
 /**
  * 标准 RFC 4648 Base64 编解码（无换行，支持可选填充 `=`）。

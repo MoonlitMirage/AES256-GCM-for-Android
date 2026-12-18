@@ -1,4 +1,4 @@
-package com.example.myapplication
+package io.github.moonlitmirage.aes256
 
 import org.junit.Test
 

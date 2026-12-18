@@ -1,4 +1,4 @@
-package com.example.myapplication
+package io.github.moonlitmirage.aes256
 
 import android.content.ClipData
 import android.content.ClipboardManager
@@ -16,9 +16,9 @@ import androidx.appcompat.app.AppCompatActivity
 import androidx.core.view.ViewCompat
 import androidx.core.view.WindowInsetsCompat
 import androidx.lifecycle.lifecycleScope
-import com.example.myapplication.crypto.AesGcmCipher
-import com.example.myapplication.crypto.FileCipher
-import com.example.myapplication.databinding.ActivityMainBinding
+import io.github.moonlitmirage.aes256.crypto.AesGcmCipher
+import io.github.moonlitmirage.aes256.crypto.FileCipher
+import io.github.moonlitmirage.aes256.databinding.ActivityMainBinding
 import com.google.android.material.snackbar.Snackbar
 import com.google.android.material.textfield.TextInputEditText
 import kotlinx.coroutines.CancellationException

@@ -1,7 +1,7 @@
-package com.example.myapplication
+package io.github.moonlitmirage.aes256
 
-import com.example.myapplication.crypto.AesGcmCipher
-import com.example.myapplication.crypto.Base64Util
+import io.github.moonlitmirage.aes256.crypto.AesGcmCipher
+import io.github.moonlitmirage.aes256.crypto.Base64Util
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertNotEquals
 import org.junit.Test

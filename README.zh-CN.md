@@ -53,11 +53,12 @@
 - AndroidX AppCompat + View Binding
 - Kotlin Coroutines
 - 最低支持 Android 8.0（API 26）——`PBKDF2WithHmacSHA256` 在 Android 上的最低可用版本
+- 应用包名（`applicationId` / `namespace`）：`io.github.moonlitmirage.aes256`
 
 ## 项目结构
 
 ```
-app/src/main/java/com/example/myapplication/
+app/src/main/java/io/github/moonlitmirage/aes256/
 ├── MainActivity.kt          主界面、文件选择、剪贴板清理
 ├── SettingsActivity.kt      设置页（文件模式开关）
 └── crypto/

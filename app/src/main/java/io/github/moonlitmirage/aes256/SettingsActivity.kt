@@ -1,11 +1,11 @@
-package com.example.myapplication
+package io.github.moonlitmirage.aes256
 
 import android.content.Context
 import android.os.Bundle
 import androidx.appcompat.app.AppCompatActivity
 import androidx.core.view.ViewCompat
 import androidx.core.view.WindowInsetsCompat
-import com.example.myapplication.databinding.ActivitySettingsBinding
+import io.github.moonlitmirage.aes256.databinding.ActivitySettingsBinding
 
 /**
  * 设置页：文件模式开关（明文从 txt 加载 / 密文输出为 bin）。
