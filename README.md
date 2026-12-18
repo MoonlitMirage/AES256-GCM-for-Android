@@ -6,11 +6,13 @@ A small AES-256-GCM encryption tool for Android. Works with both text and files.
 ## Features
 
 **Interaction design**
-- Top "Encrypt mode / Decrypt mode" switch decides direction; cards are reordered so source is always above result
-- Each card switches between Text / TXT file / BIN file in its own header, synced with Settings — no screen hopping
-- One high-emphasis action button whose label states what will happen (e.g. "Encrypt & copy", "Encrypt & save .bin", "Decrypt files")
-- File mode persistently shows the selected source or most recent saved output; progress, errors and success are reported in place
-- Scrollable layout with keyboard support and insets for status/navigation bars and the IME
+- Fixed single-screen viewport with **no page scrolling**; only the editable input text and read-only result scroll inside their own card area
+- Top "Encrypt mode / Decrypt mode" switch decides direction; one workspace card morphs in place between Text input, Source file, Read-only text result and Saved file result
+- The card header switches the source carrier; the "Output to" control at the bottom switches the destination carrier (Text / TXT / BIN). The separate Settings screen and menu were removed
+- One primary button whose label states what will happen (e.g. "Encrypt & copy", "Encrypt & save .bin", "Decrypt & save .txt")
+- Encryption success turns the same card into "Ciphertext result · Copied to clipboard"; decryption shows "Plaintext result" with copy; file results show the saved filename
+- Result state offers "Back to edit", and text results offer "Go decrypt / Go encrypt" to use the result as the opposite-direction input for a quick round-trip check
+- With the keyboard open the app enters a focused editing layout: unrelated sections collapse, leaving the active card and primary action above the IME; status/navigation/IME insets are handled
 
 **Text mode**
 - Plaintext + password → Base64 ciphertext, ready to paste into any chat app
@@ -68,7 +70,6 @@ See [FORMAT.md](FORMAT.md) for the complete chunk/AAD rules, legacy format and k
 ```
 app/src/main/java/io/github/moonlitmirage/aes256/
 ├── MainActivity.kt          Main screen, document picker, clipboard cleanup
-├── SettingsActivity.kt      Settings (file-mode toggles)
 └── crypto/
     ├── CryptoSpec.kt        Shared parameters + PBKDF2 (clears temporary copies)
     ├── AesGcmCipher.kt      Text encryption
