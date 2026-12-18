@@ -36,14 +36,13 @@ import java.io.IOException
 import java.io.InputStream
 
 /**
- * 单屏工作台：固定视口、不滚动整页，只让卡片内的文本区域内部滚动。
+ * 单屏接力式工作台：固定视口、不滚动整页，只让输入文本框在自身区域内部滚动。
  *
- * 流程：
- * 1. 顶部选择「加密模式 / 解密模式」；
- * 2. 在唯一的主卡片里输入文本或选择源文件，卡片右上角切换来源载体；
- * 3. 底部「输出到」选择目标载体，主按钮直接说明动作（并保存/并复制/到文本框）；
- * 4. 成功后同一张卡片原地变成只读结果态：文本结果可复制，文件结果显示保存文件名；
- *    可「返回修改」，也可一键把文本结果切换成相反方向的输入（去解密 / 去加密）。
+ * 顶部「加密模式 / 解密模式」表示当前输入属于哪一侧；一次成功后自动把结果交给相反方向：
+ * - 加密成功 → 密文填入解密输入，顶部切到「解密模式」（文件模式则选用刚生成的 BIN）；
+ * - 解密成功 → 明文填入加密输入，顶部切到「加密模式」（文件模式则选用刚生成的 TXT）。
+ *
+ * 两个方向各自保留草稿，随时点顶部另一模式即可回到原输入继续修改。
  */
 class MainActivity : AppCompatActivity() {
 
@@ -53,16 +52,15 @@ class MainActivity : AppCompatActivity() {
 
     private enum class SourceSide { PLAIN, CIPHER }
 
-    private enum class Stage { INPUT, RESULT }
-
     private enum class EditField { KEY, INPUT }
 
-    /** 每个方向各自保留“输入草稿 + 上一次结果”，切换方向再切回来不会丢失。 */
+    /**
+     * 每个方向各自保留输入草稿，切换方向再切回来不会丢失。
+     * [fromResult] 表示当前内容刚由上一方向的操作生成（顶部仍是目标侧模式，但标题显示「…结果」）。
+     */
     private data class Work(
-        var stage: Stage = Stage.INPUT,
         var input: String = "",
-        var result: String? = null,
-        var resultCopied: Boolean = false
+        var fromResult: Boolean = false
     )
 
     private sealed class OperationResult {
@@ -88,12 +86,7 @@ class MainActivity : AppCompatActivity() {
     private var cipherSourceUri: Uri? = null
     private var cipherSourceName: String? = null
 
-    /** 最近一次成功保存的文件名，用于结果态显示。 */
-    private var lastEncryptedName: String? = null
-    private var lastDecryptedName: String? = null
-
-    /** 等待系统文件对话框返回时暂存，配置变化后也能继续。 */
-    private var pendingSaveOperation: Operation? = null
+    /** 等待系统文件选择器返回时暂存，配置变化后也能继续。 */
     private var pendingPickSide: SourceSide? = null
 
     /** 文本模式单次载入/解密上限：避免超长文本拖垮 EditText 布局。 */
@@ -112,12 +105,14 @@ class MainActivity : AppCompatActivity() {
                     releaseReadPermission(plainSourceUri, uri)
                     plainSourceUri = uri
                     plainSourceName = name
+                    encryptWork.fromResult = false
                     showMsg(R.string.msg_plain_file_selected)
                 }
                 SourceSide.CIPHER -> {
                     releaseReadPermission(cipherSourceUri, uri)
                     cipherSourceUri = uri
                     cipherSourceName = name
+                    decryptWork.fromResult = false
                     showMsg(R.string.msg_cipher_file_selected)
                 }
             }
@@ -147,14 +142,11 @@ class MainActivity : AppCompatActivity() {
     }
 
     private fun setupListeners() {
-        binding.btnAction.setOnClickListener { onPrimaryClick() }
-        binding.btnBackToEdit.setOnClickListener { backToEdit() }
-        binding.btnResultAlt.setOnClickListener { useResultForOppositeOperation() }
+        binding.btnAction.setOnClickListener { onActionClick() }
         binding.btnPickFile.setOnClickListener { pickSourceForCurrentOperation() }
-
         binding.btnCopyInput.setOnClickListener { copyInput() }
         binding.btnPasteInput.setOnClickListener { pasteInput() }
-        binding.btnClearInput.setOnClickListener { binding.inputEdit.text?.clear() }
+        binding.btnClearInput.setOnClickListener { clearInput() }
 
         // 键盘弹出时进入“专注编辑态”：只保留当前正在输入的卡片和主操作，避免固定视口被压缩。
         val focusChanged = View.OnFocusChangeListener { view, hasFocus ->
@@ -179,8 +171,13 @@ class MainActivity : AppCompatActivity() {
 
         // 输入草稿实时保存到当前方向的 Work，切换模式/方向或旋转屏幕都不丢。
         binding.inputEdit.doAfterTextChanged { editable ->
-            if (!updatingUi && !processing && currentWork().stage == Stage.INPUT) {
-                currentWork().input = editable?.toString().orEmpty()
+            if (!updatingUi && !processing) {
+                val work = currentWork()
+                work.input = editable?.toString().orEmpty()
+                if (work.fromResult) {
+                    work.fromResult = false
+                    binding.cardTitle.setText(cardTitleRes(work))
+                }
             }
         }
 
@@ -211,7 +208,7 @@ class MainActivity : AppCompatActivity() {
                 prefs().edit()
                     .putBoolean(if (sideIsPlain) KEY_PLAIN_FROM_TXT else KEY_CIPHER_TO_BIN, useFile)
                     .apply()
-                resetResultsForModeChange()
+                currentWork().fromResult = false
                 refreshUi()
             }
         }
@@ -228,30 +225,15 @@ class MainActivity : AppCompatActivity() {
                 prefs().edit()
                     .putBoolean(if (sideIsCipher) KEY_CIPHER_TO_BIN else KEY_PLAIN_FROM_TXT, useFile)
                     .apply()
-                resetResultsForModeChange()
                 refreshUi()
             }
         }
     }
 
-    private fun onPrimaryClick() {
-        if (processing) return
-        if (currentWork().stage == Stage.RESULT) {
-            copyCurrentResult()
-        } else {
-            onActionClick()
-        }
-    }
-
-    /**
-     * 单卡片刷新：
-     * [INPUT] 显示卡片标题 + 来源载体切换 + 输入文本/源文件面板 + 目标载体 + 主操作。
-     * [RESULT] 显示结果标题 + 状态徽标 + 只读文本结果/已保存文件 + 复制/返回/反向操作。
-     */
+    /** 刷新当前方向的输入侧视图：标题、来源载体、文本/源文件面板以及目标载体。 */
     private fun refreshUi() {
         if (!::binding.isInitialized) return
         val work = currentWork()
-        val resultStage = work.stage == Stage.RESULT
         val plainFile = plainFromTxt()
         val cipherFile = cipherToBin()
         val sourceFile = if (operation == Operation.ENCRYPT) plainFile else cipherFile
@@ -262,36 +244,18 @@ class MainActivity : AppCompatActivity() {
             binding.operationGroup.check(
                 if (operation == Operation.ENCRYPT) R.id.btnOpEncrypt else R.id.btnOpDecrypt
             )
+            binding.btnOpEncrypt.isChecked = operation == Operation.ENCRYPT
+            binding.btnOpDecrypt.isChecked = operation == Operation.DECRYPT
+            binding.cardTitle.setText(cardTitleRes(work))
+            binding.btnSourceFile.setText(
+                if (operation == Operation.ENCRYPT) R.string.btn_mode_txt_file else R.string.btn_mode_bin_file
+            )
+            binding.sourceModeGroup.check(if (sourceFile) R.id.btnSourceFile else R.id.btnSourceText)
 
-            if (!resultStage) {
-                binding.cardTitle.setText(
-                    if (operation == Operation.ENCRYPT) R.string.input_title else R.string.cipher_input_title
-                )
-                binding.sourceModeGroup.isVisible = true
-                binding.resultStatus.isVisible = false
-                binding.btnSourceFile.setText(
-                    if (operation == Operation.ENCRYPT) R.string.btn_mode_txt_file else R.string.btn_mode_bin_file
-                )
-                binding.sourceModeGroup.check(if (sourceFile) R.id.btnSourceFile else R.id.btnSourceText)
-            } else {
-                binding.cardTitle.setText(
-                    if (operation == Operation.ENCRYPT) R.string.cipher_result_title else R.string.plain_result_title
-                )
-                binding.sourceModeGroup.isVisible = false
-                binding.resultStatus.isVisible = true
-                binding.resultStatus.setText(resultStatusRes(work, destFile))
-            }
+            binding.inputTextContainer.isVisible = !sourceFile
+            binding.inputFilePanel.isVisible = sourceFile
 
-            val showInputText = !resultStage && !sourceFile
-            val showInputFile = !resultStage && sourceFile
-            val showResultText = resultStage && !destFile
-            val showResultFile = resultStage && destFile
-            binding.inputTextContainer.isVisible = showInputText
-            binding.inputFilePanel.isVisible = showInputFile
-            binding.resultTextContainer.isVisible = showResultText
-            binding.resultFilePanel.isVisible = showResultFile
-
-            if (showInputText) {
+            if (!sourceFile) {
                 if (binding.inputEdit.text?.toString() != work.input) {
                     binding.inputEdit.setText(work.input)
                     binding.inputEdit.setSelection(work.input.length)
@@ -299,77 +263,38 @@ class MainActivity : AppCompatActivity() {
                 binding.inputLayout.hint = getString(
                     if (operation == Operation.ENCRYPT) R.string.input_label else R.string.cipher_label
                 )
-            }
-
-            if (showInputFile) {
-                if (operation == Operation.ENCRYPT) {
-                    val name = plainSourceName
-                    binding.inputFileStatus.text = name ?: getString(R.string.file_plain_none)
-                    binding.inputFileHint.setText(R.string.file_plain_source_hint)
-                    binding.btnPickFile.setText(
-                        if (name == null) R.string.btn_pick_plain_file else R.string.btn_change_plain_file
-                    )
-                } else {
-                    val name = cipherSourceName
-                    binding.inputFileStatus.text = name ?: getString(R.string.file_cipher_none)
-                    binding.inputFileHint.setText(R.string.file_cipher_source_hint)
-                    binding.btnPickFile.setText(
-                        if (name == null) R.string.btn_pick_cipher_file else R.string.btn_change_cipher_file
-                    )
-                }
-            }
-
-            if (showResultText) {
-                val result = work.result.orEmpty()
-                if (binding.resultEdit.text?.toString() != result) {
-                    binding.resultEdit.setText(result)
-                    binding.resultEdit.setSelection(0)
-                }
-                binding.resultInputLayout.hint = getString(
-                    if (operation == Operation.ENCRYPT) R.string.cipher_result_title else R.string.plain_result_title
+            } else if (operation == Operation.ENCRYPT) {
+                val name = plainSourceName
+                binding.inputFileStatus.text = name ?: getString(R.string.file_plain_none)
+                binding.inputFileHint.setText(R.string.file_plain_source_hint)
+                binding.btnPickFile.setText(
+                    if (name == null) R.string.btn_pick_plain_file else R.string.btn_change_plain_file
+                )
+            } else {
+                val name = cipherSourceName
+                binding.inputFileStatus.text = name ?: getString(R.string.file_cipher_none)
+                binding.inputFileHint.setText(R.string.file_cipher_source_hint)
+                binding.btnPickFile.setText(
+                    if (name == null) R.string.btn_pick_cipher_file else R.string.btn_change_cipher_file
                 )
             }
 
-            if (showResultFile) {
-                val saved = if (operation == Operation.ENCRYPT) lastEncryptedName else lastDecryptedName
-                binding.resultFileTitle.setText(
-                    if (operation == Operation.ENCRYPT) R.string.file_encrypted_success
-                    else R.string.file_decrypted_success
-                )
-                binding.resultFileStatus.text = if (saved != null) {
-                    getString(R.string.file_saved_status, saved)
-                } else {
-                    getString(
-                        if (operation == Operation.ENCRYPT) R.string.file_cipher_result_empty
-                        else R.string.file_plain_result_empty
-                    )
-                }
-                binding.resultFileHint.setText(
-                    if (operation == Operation.ENCRYPT) R.string.file_encrypted_saved_hint
-                    else R.string.file_decrypted_saved_hint
-                )
-                binding.resultFileIcon.setImageResource(
-                    if (operation == Operation.ENCRYPT) R.drawable.ic_lock else R.drawable.ic_lock_open
-                )
-            }
-
-            if (!resultStage) {
-                binding.btnDestFile.setText(
-                    if (operation == Operation.ENCRYPT) R.string.btn_mode_bin_file else R.string.btn_mode_txt_file
-                )
-                binding.destinationModeGroup.check(if (destFile) R.id.btnDestFile else R.id.btnDestText)
-            }
+            binding.btnDestFile.setText(
+                if (operation == Operation.ENCRYPT) R.string.btn_mode_bin_file else R.string.btn_mode_txt_file
+            )
+            binding.destinationModeGroup.check(if (destFile) R.id.btnDestFile else R.id.btnDestText)
         } finally {
             updatingUi = false
         }
         applyProcessingState()
     }
 
-    private fun resultStatusRes(work: Work, resultIsFile: Boolean): Int = when {
-        resultIsFile -> R.string.status_saved
-        work.resultCopied -> R.string.status_copied
-        operation == Operation.ENCRYPT -> R.string.status_encrypted
-        else -> R.string.status_decrypted
+    /** 刚生成的结果显示「明文结果 / 密文结果」，普通输入或已被用户修改后显示「…输入」。 */
+    private fun cardTitleRes(work: Work): Int = when {
+        operation == Operation.ENCRYPT && work.fromResult -> R.string.plain_result_title
+        operation == Operation.ENCRYPT -> R.string.input_title
+        work.fromResult -> R.string.cipher_result_title
+        else -> R.string.cipher_input_title
     }
 
     /** 忙碌时禁用所有能改变任务或输入的动作，并切换主按钮与进度状态。 */
@@ -381,18 +306,18 @@ class MainActivity : AppCompatActivity() {
     private fun applyProcessingState() {
         if (!::binding.isInitialized) return
         val enabled = !processing
-        val work = currentWork()
-        val resultStage = work.stage == Stage.RESULT
-        val resultIsFile = resultIsFile()
         val inputEngaged = binding.inputEdit.hasFocus() || lastFocusedField == EditField.INPUT
         val keyEngaged = binding.keyEdit.hasFocus() || lastFocusedField == EditField.KEY
-        val editingInput = imeVisible && enabled && !resultStage && inputEngaged
+        val editingInput = imeVisible && enabled && inputEngaged
         val editingKey = imeVisible && enabled && !editingInput && keyEngaged
 
-        binding.progressIndicator.isVisible = processing && !resultStage
+        binding.progressIndicator.isVisible = processing
         binding.keyCard.isVisible = !editingInput
         binding.operationGroup.isVisible = !editingInput && !editingKey
         binding.workspaceCard.isVisible = !editingKey
+        binding.destinationModeRow.isVisible = !editingInput && !editingKey
+        binding.actionRow.isVisible = !editingKey
+
         binding.keyEdit.isEnabled = enabled
         binding.inputEdit.isEnabled = enabled
         setGroupEnabled(binding.operationGroup, enabled)
@@ -402,42 +327,18 @@ class MainActivity : AppCompatActivity() {
         binding.btnCopyInput.isEnabled = enabled
         binding.btnPasteInput.isEnabled = enabled
         binding.btnClearInput.isEnabled = enabled
-        binding.btnBackToEdit.isEnabled = enabled
-        binding.btnResultAlt.isEnabled = enabled
-
-        binding.destinationModeRow.isVisible = !resultStage && !editingInput && !editingKey
-        if (resultStage) {
-            binding.actionRow.isVisible = !resultIsFile
-            binding.resultSecondaryRow.isVisible = true
-            binding.btnAction.isEnabled = enabled
-            binding.btnAction.setText(
-                if (operation == Operation.ENCRYPT) R.string.btn_copy_cipher_result
-                else R.string.btn_copy_plain_result
-            )
-            binding.btnAction.setIconResource(R.drawable.ic_copy)
-            binding.btnResultAlt.isVisible = !resultIsFile
-            binding.btnResultAlt.setText(
-                if (operation == Operation.ENCRYPT) R.string.btn_go_decrypt else R.string.btn_go_encrypt
-            )
-            binding.btnResultAlt.setIconResource(
-                if (operation == Operation.ENCRYPT) R.drawable.ic_lock_open else R.drawable.ic_lock
-            )
-        } else {
-            binding.actionRow.isVisible = !editingKey
-            binding.resultSecondaryRow.isVisible = false
-            binding.btnAction.isEnabled = enabled
-            binding.btnAction.setText(actionLabelRes())
-            binding.btnAction.setIconResource(
-                if (operation == Operation.ENCRYPT) R.drawable.ic_lock else R.drawable.ic_lock_open
-            )
-        }
+        binding.btnAction.isEnabled = enabled
+        binding.btnAction.setText(actionLabelRes())
+        binding.btnAction.setIconResource(
+            if (operation == Operation.ENCRYPT) R.drawable.ic_lock else R.drawable.ic_lock_open
+        )
     }
 
     private fun setGroupEnabled(group: ViewGroup, enabled: Boolean) {
         for (i in 0 until group.childCount) group.getChildAt(i).isEnabled = enabled
     }
 
-    /** 输入态主按钮文案直接说明来源、结果去向以及是否自动复制。 */
+    /** 主按钮文案直接说明来源、结果去向以及是否自动复制。 */
     private fun actionLabelRes(): Int {
         if (processing) {
             return if (operation == Operation.ENCRYPT) R.string.btn_encrypting else R.string.btn_decrypting
@@ -458,49 +359,6 @@ class MainActivity : AppCompatActivity() {
                 else -> R.string.btn_decrypt_text_to_text
             }
         }
-    }
-
-    private fun backToEdit() {
-        if (processing) return
-        val work = currentWork()
-        if (work.stage != Stage.RESULT) return
-        work.stage = Stage.INPUT
-        refreshUi()
-    }
-
-    /** 结果态文本可一键变成反方向的输入，方便加密后立刻验证能否还原。 */
-    private fun useResultForOppositeOperation() {
-        if (processing) return
-        val work = currentWork()
-        val text = work.result ?: return
-        if (work.stage != Stage.RESULT) return
-        hideKeyboardAndClearFocus()
-        if (operation == Operation.ENCRYPT) {
-            decryptWork.input = text
-            decryptWork.stage = Stage.INPUT
-            decryptWork.result = null
-            decryptWork.resultCopied = false
-            operation = Operation.DECRYPT
-        } else {
-            encryptWork.input = text
-            encryptWork.stage = Stage.INPUT
-            encryptWork.result = null
-            encryptWork.resultCopied = false
-            operation = Operation.ENCRYPT
-        }
-        refreshUi()
-    }
-
-    private fun copyCurrentResult() {
-        val work = currentWork()
-        if (work.stage != Stage.RESULT) return
-        val text = work.result ?: return
-        copyToClipboard(text)
-        // 手动复制明文同样进入 60 秒自动清理；密文不敏感。
-        if (operation == Operation.DECRYPT) scheduleClipboardClear(text)
-        work.resultCopied = true
-        refreshUi()
-        showMsg(R.string.msg_copied)
     }
 
     private fun onActionClick() {
@@ -526,7 +384,6 @@ class MainActivity : AppCompatActivity() {
                 }
                 hideKeyboardAndClearFocus()
                 if (destFile) {
-                    pendingSaveOperation = Operation.ENCRYPT
                     val suggested = if (sourceFile) {
                         getString(
                             R.string.encrypt_file_name,
@@ -555,7 +412,6 @@ class MainActivity : AppCompatActivity() {
                 }
                 hideKeyboardAndClearFocus()
                 if (destFile) {
-                    pendingSaveOperation = Operation.DECRYPT
                     val suggested = if (sourceFile) {
                         getString(
                             R.string.decrypt_file_name,
@@ -573,7 +429,6 @@ class MainActivity : AppCompatActivity() {
     }
 
     private fun onSaveDestinationChosen(operationForSave: Operation, uri: Uri?) {
-        pendingSaveOperation = null
         if (uri == null) return
         val sourceUri = when {
             operationForSave == Operation.ENCRYPT && plainFromTxt() -> plainSourceUri
@@ -595,40 +450,43 @@ class MainActivity : AppCompatActivity() {
             try {
                 when (val result = executeOperation(selected, key, outputUri)) {
                     is OperationResult.Text -> {
-                        val work = workFor(selected)
-                        work.stage = Stage.RESULT
-                        work.result = result.value
                         if (selected == Operation.ENCRYPT) {
-                            work.resultCopied = true
+                            // 密文结果直接成为解密输入，顶部模式随之切到「解密模式」。
+                            decryptWork.input = result.value
+                            decryptWork.fromResult = true
                             copyToClipboard(result.value)
+                            operation = Operation.DECRYPT
+                            refreshUi()
+                            showMsg(R.string.msg_encrypted_copied)
                         } else {
-                            work.resultCopied = false
+                            // 明文结果直接成为加密输入，顶部模式随之切到「加密模式」。
+                            encryptWork.input = result.value
+                            encryptWork.fromResult = true
+                            operation = Operation.ENCRYPT
+                            refreshUi()
+                            showMsg(R.string.msg_decrypted)
                         }
-                        refreshUi()
-                        showMsg(
-                            if (selected == Operation.ENCRYPT) R.string.msg_encrypted_copied
-                            else R.string.msg_decrypted
-                        )
                     }
 
                     is OperationResult.File -> {
+                        takeReadPermission(result.uri)
                         if (selected == Operation.ENCRYPT) {
-                            lastEncryptedName = result.displayName
+                            releaseReadPermission(cipherSourceUri, result.uri)
+                            cipherSourceUri = result.uri
+                            cipherSourceName = result.displayName
+                            decryptWork.fromResult = true
+                            operation = Operation.DECRYPT
+                            refreshUi()
+                            showMsg(getString(R.string.msg_file_encrypted_saved, result.displayName))
                         } else {
-                            lastDecryptedName = result.displayName
+                            releaseReadPermission(plainSourceUri, result.uri)
+                            plainSourceUri = result.uri
+                            plainSourceName = result.displayName
+                            encryptWork.fromResult = true
+                            operation = Operation.ENCRYPT
+                            refreshUi()
+                            showMsg(getString(R.string.msg_file_decrypted_saved, result.displayName))
                         }
-                        val work = workFor(selected)
-                        work.stage = Stage.RESULT
-                        work.result = null
-                        work.resultCopied = false
-                        refreshUi()
-                        showMsg(
-                            getString(
-                                if (selected == Operation.ENCRYPT) R.string.msg_file_encrypted_saved
-                                else R.string.msg_file_decrypted_saved,
-                                result.displayName
-                            )
-                        )
                     }
                 }
             } catch (e: CancellationException) {
@@ -638,6 +496,9 @@ class MainActivity : AppCompatActivity() {
                 showMsg(e.message ?: getString(fallback))
             } finally {
                 setProcessing(false)
+                // 处理期间按钮组被禁用，MaterialButtonToggleGroup 在禁用态下可能忽略 check()；
+                // 重新启用后再刷新一次，确保顶部选中态与已经切换的 operation 一致。
+                refreshUi()
             }
         }
     }
@@ -830,20 +691,9 @@ class MainActivity : AppCompatActivity() {
         if (operation == Operation.ENCRYPT) cipherToBin() else plainFromTxt()
 
     private fun syncInputFromField() {
-        val work = currentWork()
-        if (work.stage == Stage.INPUT && !sourceIsFile()) {
-            work.input = binding.inputEdit.text?.toString().orEmpty()
+        if (!sourceIsFile()) {
+            currentWork().input = binding.inputEdit.text?.toString().orEmpty()
         }
-    }
-
-    /** 任一载体改变都会使之前留在结果态的展示失效，回到输入态；输入草稿保留。 */
-    private fun resetResultsForModeChange() {
-        encryptWork.stage = Stage.INPUT
-        encryptWork.result = null
-        encryptWork.resultCopied = false
-        decryptWork.stage = Stage.INPUT
-        decryptWork.result = null
-        decryptWork.resultCopied = false
     }
 
     private fun prefs() = getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
@@ -893,6 +743,17 @@ class MainActivity : AppCompatActivity() {
         showMsg(R.string.msg_pasted)
     }
 
+    /** 用户清空内容后，标题回到「…输入」；即使原本就是空结果也重置来源标记。 */
+    private fun clearInput() {
+        val work = currentWork()
+        binding.inputEdit.text?.clear()
+        work.input = ""
+        if (work.fromResult) {
+            work.fromResult = false
+            binding.cardTitle.setText(cardTitleRes(work))
+        }
+    }
+
     private fun copyToClipboard(text: String) {
         val cm = getSystemService(Context.CLIPBOARD_SERVICE) as ClipboardManager
         cm.setPrimaryClip(ClipData.newPlainText("cipher-text", text))
@@ -930,8 +791,6 @@ class MainActivity : AppCompatActivity() {
 
     private fun showMsg(msg: String) {
         val anchor = when {
-            currentWork().stage == Stage.RESULT && binding.actionRow.isVisible -> binding.actionRow
-            currentWork().stage == Stage.RESULT -> binding.resultSecondaryRow
             binding.operationGroup.isVisible -> binding.operationGroup
             binding.actionRow.isVisible -> binding.actionRow
             binding.workspaceCard.isVisible -> binding.workspaceCard
@@ -964,20 +823,17 @@ class MainActivity : AppCompatActivity() {
         operation = state.getString(KEY_OPERATION)?.let { name ->
             runCatching { Operation.valueOf(name) }.getOrNull()
         } ?: Operation.ENCRYPT
-        pendingSaveOperation = state.getString(KEY_PENDING_SAVE)?.let { name ->
-            runCatching { Operation.valueOf(name) }.getOrNull()
-        }
         pendingPickSide = state.getString(KEY_PENDING_PICK)?.let { name ->
             runCatching { SourceSide.valueOf(name) }.getOrNull()
         }
-        restoreWork(state, KEY_ENCRYPT_PREFIX, encryptWork)
-        restoreWork(state, KEY_DECRYPT_PREFIX, decryptWork)
+        encryptWork.input = state.getString(KEY_ENCRYPT_INPUT).orEmpty()
+        decryptWork.input = state.getString(KEY_DECRYPT_INPUT).orEmpty()
+        encryptWork.fromResult = state.getBoolean(KEY_ENCRYPT_FROM_RESULT, false)
+        decryptWork.fromResult = state.getBoolean(KEY_DECRYPT_FROM_RESULT, false)
         plainSourceUri = state.getString(KEY_PLAIN_URI)?.let(Uri::parse)
         plainSourceName = state.getString(KEY_PLAIN_NAME)
         cipherSourceUri = state.getString(KEY_CIPHER_URI)?.let(Uri::parse)
         cipherSourceName = state.getString(KEY_CIPHER_NAME)
-        lastEncryptedName = state.getString(KEY_LAST_ENCRYPTED)
-        lastDecryptedName = state.getString(KEY_LAST_DECRYPTED)
         if (plainSourceUri != null && plainSourceName == null) {
             plainSourceName = runCatching { displayName(plainSourceUri!!) }.getOrNull()
         }
@@ -986,36 +842,19 @@ class MainActivity : AppCompatActivity() {
         }
     }
 
-    private fun restoreWork(state: Bundle, prefix: String, work: Work) {
-        work.stage = state.getString(prefix + "stage")?.let { name ->
-            runCatching { Stage.valueOf(name) }.getOrNull()
-        } ?: Stage.INPUT
-        work.input = state.getString(prefix + "input").orEmpty()
-        work.result = state.getString(prefix + "result")
-        work.resultCopied = state.getBoolean(prefix + "copied", false)
-    }
-
-    private fun saveWork(outState: Bundle, prefix: String, work: Work) {
-        outState.putString(prefix + "stage", work.stage.name)
-        outState.putString(prefix + "input", work.input)
-        outState.putString(prefix + "result", work.result)
-        outState.putBoolean(prefix + "copied", work.resultCopied)
-    }
-
     override fun onSaveInstanceState(outState: Bundle) {
         syncInputFromField()
         super.onSaveInstanceState(outState)
         outState.putString(KEY_OPERATION, operation.name)
-        outState.putString(KEY_PENDING_SAVE, pendingSaveOperation?.name)
         outState.putString(KEY_PENDING_PICK, pendingPickSide?.name)
-        saveWork(outState, KEY_ENCRYPT_PREFIX, encryptWork)
-        saveWork(outState, KEY_DECRYPT_PREFIX, decryptWork)
+        outState.putString(KEY_ENCRYPT_INPUT, encryptWork.input)
+        outState.putString(KEY_DECRYPT_INPUT, decryptWork.input)
+        outState.putBoolean(KEY_ENCRYPT_FROM_RESULT, encryptWork.fromResult)
+        outState.putBoolean(KEY_DECRYPT_FROM_RESULT, decryptWork.fromResult)
         outState.putString(KEY_PLAIN_URI, plainSourceUri?.toString())
         outState.putString(KEY_PLAIN_NAME, plainSourceName)
         outState.putString(KEY_CIPHER_URI, cipherSourceUri?.toString())
         outState.putString(KEY_CIPHER_NAME, cipherSourceName)
-        outState.putString(KEY_LAST_ENCRYPTED, lastEncryptedName)
-        outState.putString(KEY_LAST_DECRYPTED, lastDecryptedName)
     }
 
     override fun onDestroy() {
@@ -1031,15 +870,14 @@ class MainActivity : AppCompatActivity() {
 
         private const val CLIPBOARD_CLEAR_DELAY_MS = 60_000L
         private const val KEY_OPERATION = "ui_operation"
-        private const val KEY_PENDING_SAVE = "ui_pending_save"
         private const val KEY_PENDING_PICK = "ui_pending_pick"
-        private const val KEY_ENCRYPT_PREFIX = "ui_encrypt_"
-        private const val KEY_DECRYPT_PREFIX = "ui_decrypt_"
+        private const val KEY_ENCRYPT_INPUT = "ui_encrypt_input"
+        private const val KEY_DECRYPT_INPUT = "ui_decrypt_input"
+        private const val KEY_ENCRYPT_FROM_RESULT = "ui_encrypt_from_result"
+        private const val KEY_DECRYPT_FROM_RESULT = "ui_decrypt_from_result"
         private const val KEY_PLAIN_URI = "ui_plain_uri"
         private const val KEY_PLAIN_NAME = "ui_plain_name"
         private const val KEY_CIPHER_URI = "ui_cipher_uri"
         private const val KEY_CIPHER_NAME = "ui_cipher_name"
-        private const val KEY_LAST_ENCRYPTED = "ui_last_encrypted"
-        private const val KEY_LAST_DECRYPTED = "ui_last_decrypted"
     }
 }

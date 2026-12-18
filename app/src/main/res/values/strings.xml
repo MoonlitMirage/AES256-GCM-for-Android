@@ -27,27 +27,9 @@
     <string name="btn_change_cipher_file">更换 BIN 文件</string>
     <string name="file_plain_none">尚未选择 TXT 文件</string>
     <string name="file_plain_source_hint">从设备中选择要加密的明文文件</string>
-    <string name="file_plain_result_empty">尚未生成 TXT 文件</string>
     <string name="file_cipher_none">尚未选择 BIN 文件</string>
     <string name="file_cipher_source_hint">从设备中选择要解密的密文文件</string>
-    <string name="file_cipher_result_empty">尚未生成 BIN 文件</string>
-    <string name="file_saved_status">已保存：%1$s</string>
-    <string name="file_encrypted_success">加密完成</string>
-    <string name="file_decrypted_success">解密完成</string>
-    <string name="file_encrypted_saved_hint">密文文件已保存，可发送给接收方</string>
-    <string name="file_decrypted_saved_hint">明文文件已保存到所选位置</string>
     <string name="output_to">输出到</string>
-
-    <!-- 结果态状态与动作 -->
-    <string name="status_encrypted">加密完成</string>
-    <string name="status_decrypted">解密完成</string>
-    <string name="status_saved">已保存</string>
-    <string name="status_copied">已复制到剪贴板</string>
-    <string name="btn_copy_cipher_result">复制密文</string>
-    <string name="btn_copy_plain_result">复制明文</string>
-    <string name="btn_back_to_edit">返回修改</string>
-    <string name="btn_go_decrypt">去解密</string>
-    <string name="btn_go_encrypt">去加密</string>
 
     <!-- 文本框操作 -->
     <string name="btn_copy">复制</string>
@@ -80,8 +62,8 @@
     <string name="msg_need_cipher_file">请先选择要解密的 BIN 文件</string>
     <string name="msg_plain_file_selected">已选择明文文件，点击加密</string>
     <string name="msg_cipher_file_selected">已选择密文文件，点击解密</string>
-    <string name="msg_encrypted_copied">加密成功，密文已复制到剪贴板</string>
-    <string name="msg_decrypted">解密成功，明文已放入文本框</string>
+    <string name="msg_encrypted_copied">加密成功，密文已复制并转入解密模式</string>
+    <string name="msg_decrypted">解密成功，明文已转入加密模式</string>
     <string name="msg_copied">已复制到剪贴板</string>
     <string name="msg_clipboard_empty">剪贴板中没有内容</string>
     <string name="msg_pasted">已从剪贴板粘贴</string>
@@ -90,8 +72,8 @@
     <string name="msg_encrypt_fail">加密失败，请重试</string>
     <string name="msg_decrypt_fail">解密失败，请检查密文和密钥</string>
     <string name="msg_file_too_large">文件过大（%1$d KB），文本模式单次上限为 %2$d KB</string>
-    <string name="msg_file_encrypted_saved">加密完成，已保存：%1$s</string>
-    <string name="msg_file_decrypted_saved">解密完成，已保存：%1$s</string>
+    <string name="msg_file_encrypted_saved">加密完成，已转入解密模式：%1$s</string>
+    <string name="msg_file_decrypted_saved">解密完成，已转入加密模式：%1$s</string>
     <string name="msg_output_same_as_input">不能覆盖正在读取的源文件，请另选保存位置</string>
 
 </resources>

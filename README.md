@@ -6,12 +6,13 @@ A small AES-256-GCM encryption tool for Android. Works with both text and files.
 ## Features
 
 **Interaction design**
-- Fixed single-screen viewport with **no page scrolling**; only the editable input text and read-only result scroll inside their own card area
-- Top "Encrypt mode / Decrypt mode" switch decides direction; one workspace card morphs in place between Text input, Source file, Read-only text result and Saved file result
+- Fixed single-screen viewport with **no page scrolling**; only the editable input text scrolls inside its own card area
+- Top "Encrypt mode / Decrypt mode" tells which side the current input belongs to. **After encryption the app switches to Decrypt mode automatically** and fills the ciphertext as decrypt input (or selects the freshly written BIN in file mode); **after decryption it switches to Encrypt mode automatically** with the plaintext as encrypt input (or selects the freshly written TXT)
+- A freshly produced ciphertext is titled "Ciphertext result" while Decrypt mode is selected; a freshly produced plaintext is titled "Plaintext result" under Encrypt mode. Once edited by the user, the title changes back to "…input"
+- Each direction keeps its own draft: tap the other mode at the top to return to the original input and edit it, while ciphertext is always shown under Decrypt and plaintext under Encrypt
 - The card header switches the source carrier; the "Output to" control at the bottom switches the destination carrier (Text / TXT / BIN). The separate Settings screen and menu were removed
 - One primary button whose label states what will happen (e.g. "Encrypt & copy", "Encrypt & save .bin", "Decrypt & save .txt")
-- Encryption success turns the same card into "Ciphertext result · Copied to clipboard"; decryption shows "Plaintext result" with copy; file results show the saved filename
-- Result state offers "Back to edit", and text results offer "Go decrypt / Go encrypt" to use the result as the opposite-direction input for a quick round-trip check
+- Encryption copies the ciphertext and leaves it ready as decrypt input; decryption leaves plaintext ready as encrypt input for copying, editing, or re-encryption; file mode shows the selected source name and updates the action label accordingly
 - With the keyboard open the app enters a focused editing layout: unrelated sections collapse, leaving the active card and primary action above the IME; status/navigation/IME insets are handled
 
 **Text mode**
