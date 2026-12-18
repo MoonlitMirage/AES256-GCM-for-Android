@@ -5,6 +5,13 @@ A small AES-256-GCM encryption tool for Android. Works with both text and files.
 
 ## Features
 
+**Interaction design**
+- Top "Encrypt mode / Decrypt mode" switch decides direction; cards are reordered so source is always above result
+- Each card switches between Text / TXT file / BIN file in its own header, synced with Settings — no screen hopping
+- One high-emphasis action button whose label states what will happen (e.g. "Encrypt & copy", "Encrypt & save .bin", "Decrypt files")
+- File mode persistently shows the selected source or most recent saved output; progress, errors and success are reported in place
+- Scrollable layout with keyboard support and insets for status/navigation bars and the IME
+
 **Text mode**
 - Plaintext + password → Base64 ciphertext, ready to paste into any chat app
 - Ciphertext + password → plaintext
@@ -14,6 +21,7 @@ A small AES-256-GCM encryption tool for Android. Works with both text and files.
 - New `CYG2` files use 64 KiB authenticated chunks: streaming, bounded memory, responsive UI
 - Legacy `CYPT` files remain decryptable (read-only compatibility, 64 MiB total file limit)
 - Export as `.bin` (ciphertext) or `.txt` (plaintext); text files over 1 MiB are not loaded into the editor
+- The source file cannot also be selected as the save destination; direction, modes, selected files and result names survive configuration changes
 
 ## Cryptography
 

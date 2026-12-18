@@ -4,6 +4,7 @@ import android.content.Context
 import android.os.Bundle
 import androidx.appcompat.app.AppCompatActivity
 import androidx.core.view.ViewCompat
+import androidx.core.view.WindowCompat
 import androidx.core.view.WindowInsetsCompat
 import io.github.moonlitmirage.aes256.databinding.ActivitySettingsBinding
 
@@ -17,9 +18,10 @@ class SettingsActivity : AppCompatActivity() {
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
+        WindowCompat.setDecorFitsSystemWindows(window, false)
         binding = ActivitySettingsBinding.inflate(layoutInflater)
         setContentView(binding.root)
-        applyStatusBarInset()
+        applySystemBarInsets()
 
         binding.toolbar.setNavigationOnClickListener { finish() }
 
@@ -35,11 +37,13 @@ class SettingsActivity : AppCompatActivity() {
         }
     }
 
-    /** Android 15+ 强制 edge-to-edge：根布局顶部加状态栏高度 padding */
-    private fun applyStatusBarInset() {
+    /** edge-to-edge 下避免内容落入状态栏、导航栏与输入法区域。 */
+    private fun applySystemBarInsets() {
         ViewCompat.setOnApplyWindowInsetsListener(binding.root) { view, insets ->
-            val bars = insets.getInsets(WindowInsetsCompat.Type.systemBars())
-            view.setPadding(0, bars.top, 0, 0)
+            val bars = insets.getInsets(
+                WindowInsetsCompat.Type.systemBars() or WindowInsetsCompat.Type.ime()
+            )
+            view.setPadding(bars.left, bars.top, bars.right, bars.bottom)
             WindowInsetsCompat.CONSUMED
         }
     }

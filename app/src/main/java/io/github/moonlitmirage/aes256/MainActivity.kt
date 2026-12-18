@@ -4,147 +4,142 @@ import android.content.ClipData
 import android.content.ClipboardManager
 import android.content.Context
 import android.content.Intent
+import android.net.Uri
 import android.os.Build
 import android.os.Bundle
 import android.os.Handler
 import android.os.Looper
 import android.provider.OpenableColumns
 import android.view.View
+import android.view.ViewGroup
 import android.view.WindowManager
+import android.view.inputmethod.InputMethodManager
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.appcompat.app.AppCompatActivity
 import androidx.core.view.ViewCompat
+import androidx.core.view.WindowCompat
 import androidx.core.view.WindowInsetsCompat
+import androidx.core.view.isVisible
 import androidx.lifecycle.lifecycleScope
+import com.google.android.material.snackbar.Snackbar
+import com.google.android.material.textfield.TextInputEditText
 import io.github.moonlitmirage.aes256.crypto.AesGcmCipher
 import io.github.moonlitmirage.aes256.crypto.FileCipher
 import io.github.moonlitmirage.aes256.databinding.ActivityMainBinding
-import com.google.android.material.snackbar.Snackbar
-import com.google.android.material.textfield.TextInputEditText
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
-import java.io.ByteArrayOutputStream
 import java.io.ByteArrayInputStream
+import java.io.ByteArrayOutputStream
 import java.io.IOException
 import java.io.InputStream
 
 /**
- * 主界面：
- * - 加密：明文输入框内容 -> 密文框，并自动复制到剪贴板
- * - 解密：密文框内容 -> 明文输入框
- * - 辅助：粘贴密文到密文框、复制密文、清空输入框
+ * 主界面采用“选择方向 -> 填来源 -> 主操作 -> 看结果”的单向流程：
+ *
+ * - 顶部「加密模式 / 解密模式」决定明文卡、密文卡谁是输入、谁是输出；
+ * - 每张卡片右上角可直接切换载体（文本 / TXT 文件 / BIN 文件），无需进入设置；
+ * - 两张卡片会按输入在上、输出在下的顺序排列，中间只保留一个高强调主按钮；
+ * - 文件模式下始终显示已选源文件或最近一次保存结果，主按钮文案也随来源/目标变化。
  */
 class MainActivity : AppCompatActivity() {
 
     private lateinit var binding: ActivityMainBinding
 
+    private enum class Operation { ENCRYPT, DECRYPT }
+
+    private enum class SourceSide { PLAIN, CIPHER }
+
+    private sealed class OperationResult {
+        data class Text(val value: String) : OperationResult()
+        data class File(val uri: Uri, val displayName: String) : OperationResult()
+    }
+
     private val clipboardHandler = Handler(Looper.getMainLooper())
     private var clearClipboardRunnable: Runnable? = null
 
-    /** 加解密进行中标志：防止重复点击同时触发多个 PBKDF2 计算 */
+    private var operation = Operation.ENCRYPT
     private var processing = false
+    private var updatingUi = false
 
-    /** 打开文件的目标输入框（明文框或密文框，文本模式载入用） */
-    private var pendingLoadTarget: TextInputEditText? = null
+    /** 当前选择的源文件；输出文件由系统保存对话框在操作开始时创建。 */
+    private var plainSourceUri: Uri? = null
+    private var plainSourceName: String? = null
+    private var cipherSourceUri: Uri? = null
+    private var cipherSourceName: String? = null
 
-    /** 打开文件角色：0=明文框载入，1=密文框载入，2=明文源 txt，3=密文源 bin */
-    private var pendingOpenRole = 0
+    /** 最近一次成功保存的输出文件名，仅用于在文件面板中显示结果。 */
+    private var lastEncryptedName: String? = null
+    private var lastDecryptedName: String? = null
 
-    /** 单文件加载上限：超出则拒绝，避免超大文本 setText 卡死主线程（EditText 布局瓶颈） */
-    private val maxFileBytes = 1024L * 1024L
+    /** 等待系统文件对话框返回时暂存的动作，配置变化后也能继续。 */
+    private var pendingSaveOperation: Operation? = null
+    private var pendingPickSide: SourceSide? = null
 
-    /** 文件加载中的提示条（大文件读取时显示） */
-    private var loadingSnackbar: Snackbar? = null
+    /** 文本模式单次载入/解密上限：避免超长文本拖垮 EditText 布局。 */
+    private val maxTextBytes = 1024L * 1024L
 
-    private val fileOpenLauncher =
+    private val sourceOpenLauncher =
         registerForActivityResult(ActivityResultContracts.OpenDocument()) { uri ->
-            val role = pendingOpenRole
-            pendingOpenRole = 0
-            if (uri == null) return@registerForActivityResult
-            when (role) {
-                0 -> loadFileInto(uri, binding.inputEdit)
-                1 -> loadFileInto(uri, binding.cipherEdit)
-                2 -> {
-                    pendingPlainFile = uri
+            val side = pendingPickSide
+            pendingPickSide = null
+            if (uri == null || side == null) return@registerForActivityResult
+
+            takeReadPermission(uri)
+            val name = displayName(uri)
+            when (side) {
+                SourceSide.PLAIN -> {
+                    releaseReadPermission(plainSourceUri, uri)
+                    plainSourceUri = uri
+                    plainSourceName = name
                     showMsg(R.string.msg_plain_file_selected)
                 }
-                else -> {
-                    pendingCipherFile = uri
+                SourceSide.CIPHER -> {
+                    releaseReadPermission(cipherSourceUri, uri)
+                    cipherSourceUri = uri
+                    cipherSourceName = name
                     showMsg(R.string.msg_cipher_file_selected)
                 }
             }
+            refreshUi()
         }
 
-    /** 文件模式：明文源（txt）与密文源（bin），打开文件后记录，由加密/解密按钮执行 */
-    private var pendingPlainFile: android.net.Uri? = null
-    private var pendingCipherFile: android.net.Uri? = null
-
-    /** 文件输出模式：0=文件→bin 加密，1=bin→文件 解密，2=文本→bin 加密，3=文本密文→txt 解密 */
-    private var pendingFileMode = 0
-    private var pendingFileInput: android.net.Uri? = null
-    private var pendingExportContent: String? = null
-
-    /** 加密输出（bin）：mime 为 octet-stream，保存对话框按二进制文件处理 */
     private val binOutputLauncher =
         registerForActivityResult(ActivityResultContracts.CreateDocument("application/octet-stream")) { uri ->
-            val mode = pendingFileMode
-            val input = pendingFileInput
-            val content = pendingExportContent
-            pendingFileMode = 0
-            pendingFileInput = null
-            pendingExportContent = null
-            if (uri == null) return@registerForActivityResult
-            when (mode) {
-                0 -> processFileStream(input ?: return@registerForActivityResult, uri, encrypt = true)
-                else -> processTextToBin(content ?: return@registerForActivityResult, uri)
-            }
+            onSaveDestinationChosen(Operation.ENCRYPT, uri)
         }
 
-    /** 解密输出（txt）：mime 为 text/plain，保存对话框按文本文件处理，明文不会被存成 bin */
     private val txtOutputLauncher =
         registerForActivityResult(ActivityResultContracts.CreateDocument("text/plain")) { uri ->
-            val mode = pendingFileMode
-            val input = pendingFileInput
-            val content = pendingExportContent
-            pendingFileMode = 0
-            pendingFileInput = null
-            pendingExportContent = null
-            if (uri == null) return@registerForActivityResult
-            when (mode) {
-                1 -> processFileStream(input ?: return@registerForActivityResult, uri, encrypt = false)
-                else -> processTextToFile(content ?: return@registerForActivityResult, uri)
-            }
+            onSaveDestinationChosen(Operation.DECRYPT, uri)
         }
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
+        WindowCompat.setDecorFitsSystemWindows(window, false)
         window.setFlags(WindowManager.LayoutParams.FLAG_SECURE, WindowManager.LayoutParams.FLAG_SECURE)
         binding = ActivityMainBinding.inflate(layoutInflater)
         setContentView(binding.root)
-        applyStatusBarInset()
+        applyRootInsets()
+        restoreState(savedInstanceState)
+        setupToolbar()
+        setupListeners()
+        refreshUi()
+    }
 
-        binding.btnEncrypt.setOnClickListener { encryptInput() }
-        binding.btnDecrypt.setOnClickListener { decryptInput() }
-        binding.btnCopyPlain.setOnClickListener { copyPlain() }
-        binding.btnPastePlain.setOnClickListener { pasteIntoPlain() }
-        binding.btnClearPlain.setOnClickListener { binding.inputEdit.text?.clear() }
-        binding.btnCopyCipher.setOnClickListener { copyCipher() }
-        binding.btnPasteCipher.setOnClickListener { pasteIntoCipher() }
-        binding.btnClearCipher.setOnClickListener { binding.cipherEdit.text?.clear() }
-        binding.btnOpenFile.setOnClickListener { openCipherFile() }
-        binding.btnOpenFilePlain.setOnClickListener { openPlainFile() }
+    override fun onResume() {
+        super.onResume()
+        // 设置页也可能修改载体；返回时重新对齐卡片上的分段按钮。
+        if (::binding.isInitialized) refreshUi()
+    }
 
-        // 按文件模式开关设置界面可见性（onResume 也会刷新，设置页返回即生效）
-        applyModeVisibility()
-
-        // 工具栏菜单：设置入口
+    private fun setupToolbar() {
         binding.toolbar.inflateMenu(R.menu.menu_main)
         binding.toolbar.setOnMenuItemClickListener { item ->
             when (item.itemId) {
                 R.id.action_settings -> {
-                    startActivity(Intent(this, SettingsActivity::class.java))
+                    if (!processing) startActivity(Intent(this, SettingsActivity::class.java))
                     true
                 }
                 else -> false
@@ -152,155 +147,448 @@ class MainActivity : AppCompatActivity() {
         }
     }
 
+    private fun setupListeners() {
+        binding.btnAction.setOnClickListener { onActionClick() }
+
+        binding.operationGroup.addOnButtonCheckedListener { _, checkedId, isChecked ->
+            if (!isChecked || updatingUi || processing) return@addOnButtonCheckedListener
+            val selected = when (checkedId) {
+                R.id.btnOpEncrypt -> Operation.ENCRYPT
+                R.id.btnOpDecrypt -> Operation.DECRYPT
+                else -> return@addOnButtonCheckedListener
+            }
+            if (selected != operation) {
+                hideKeyboardAndClearFocus()
+                operation = selected
+                refreshUi()
+                binding.scrollView.post { binding.scrollView.smoothScrollTo(0, 0) }
+            }
+        }
+
+        binding.plainModeGroup.addOnButtonCheckedListener { _, checkedId, isChecked ->
+            if (!isChecked || updatingUi || processing) return@addOnButtonCheckedListener
+            val useFile = checkedId == R.id.btnPlainTxt
+            if (useFile != plainFromTxt()) {
+                if (useFile) hideKeyboardAndClearFocus()
+                prefs().edit().putBoolean(SettingsActivity.KEY_PLAIN_FROM_TXT, useFile).apply()
+                refreshUi()
+            }
+        }
+
+        binding.cipherModeGroup.addOnButtonCheckedListener { _, checkedId, isChecked ->
+            if (!isChecked || updatingUi || processing) return@addOnButtonCheckedListener
+            val useFile = checkedId == R.id.btnCipherBin
+            if (useFile != cipherToBin()) {
+                if (useFile) hideKeyboardAndClearFocus()
+                prefs().edit().putBoolean(SettingsActivity.KEY_CIPHER_TO_BIN, useFile).apply()
+                refreshUi()
+            }
+        }
+
+        binding.btnPickPlainFile.setOnClickListener { pickSource(SourceSide.PLAIN) }
+        binding.btnPickCipherFile.setOnClickListener { pickSource(SourceSide.CIPHER) }
+
+        binding.btnCopyPlain.setOnClickListener { copyPlain() }
+        binding.btnPastePlain.setOnClickListener { pasteIntoPlain() }
+        binding.btnClearPlain.setOnClickListener { binding.inputEdit.text?.clear() }
+        binding.btnCopyCipher.setOnClickListener { copyCipher() }
+        binding.btnPasteCipher.setOnClickListener { pasteIntoCipher() }
+        binding.btnClearCipher.setOnClickListener { binding.cipherEdit.text?.clear() }
+    }
+
     /**
-     * Android 15+ 强制 edge-to-edge：给根布局顶部加状态栏高度的 padding，
-     * 使 Toolbar 等内容显示在状态栏下方（状态栏区域为背景色）。
+     * 按操作方向与两侧载体刷新：
+     * - 输入卡片永远在上、输出卡片在下（通过重排 flowContainer 完成）；
+     * - 只在文件模式下显示文件面板，并区分“选源文件”与“最近保存结果”；
+     * - 同步两组载体分段按钮与设置页偏好。
      */
-    private fun applyStatusBarInset() {
-        ViewCompat.setOnApplyWindowInsetsListener(binding.root) { view, insets ->
-            val bars = insets.getInsets(WindowInsetsCompat.Type.systemBars())
-            view.setPadding(0, bars.top, 0, 0)
-            WindowInsetsCompat.CONSUMED
+    private fun refreshUi() {
+        if (!::binding.isInitialized) return
+        updatingUi = true
+        try {
+            val plainFile = plainFromTxt()
+            val cipherFile = cipherToBin()
+
+            binding.operationGroup.check(
+                if (operation == Operation.ENCRYPT) R.id.btnOpEncrypt else R.id.btnOpDecrypt
+            )
+            binding.plainModeGroup.check(if (plainFile) R.id.btnPlainTxt else R.id.btnPlainText)
+            binding.cipherModeGroup.check(if (cipherFile) R.id.btnCipherBin else R.id.btnCipherText)
+
+            if (operation == Operation.ENCRYPT) {
+                binding.plainCardTitle.setText(R.string.input_title)
+                binding.cipherCardTitle.setText(R.string.cipher_title)
+                arrangeFlow(binding.plainCard, binding.actionRow, binding.cipherCard)
+            } else {
+                binding.cipherCardTitle.setText(R.string.cipher_input_title)
+                binding.plainCardTitle.setText(R.string.plain_output_title)
+                arrangeFlow(binding.cipherCard, binding.actionRow, binding.plainCard)
+            }
+
+            binding.plainTextContainer.isVisible = !plainFile
+            binding.plainFilePanel.isVisible = plainFile
+            binding.cipherTextContainer.isVisible = !cipherFile
+            binding.cipherFilePanel.isVisible = cipherFile
+
+            if (plainFile) refreshPlainFilePanel()
+            if (cipherFile) refreshCipherFilePanel()
+        } finally {
+            updatingUi = false
+        }
+        applyProcessingState()
+    }
+
+    private fun arrangeFlow(first: View, middle: View, last: View) {
+        val flow = binding.flowContainer
+        if (flow.childCount == 3 && flow.getChildAt(0) === first &&
+            flow.getChildAt(1) === middle && flow.getChildAt(2) === last
+        ) {
+            return
+        }
+        flow.removeAllViews()
+        flow.addView(first)
+        flow.addView(middle)
+        flow.addView(last)
+    }
+
+    private fun refreshPlainFilePanel() {
+        val sourceRole = operation == Operation.ENCRYPT
+        if (sourceRole) {
+            val name = plainSourceName
+            binding.plainFileStatus.text =
+                name ?: getString(R.string.file_plain_none)
+            binding.plainFileHint.setText(R.string.file_plain_source_hint)
+            binding.btnPickPlainFile.isVisible = true
+            binding.btnPickPlainFile.setText(
+                if (name == null) R.string.btn_pick_plain_file else R.string.btn_change_plain_file
+            )
+        } else {
+            val saved = lastDecryptedName
+            binding.plainFileStatus.text =
+                if (saved == null) getString(R.string.file_plain_result_empty)
+                else getString(R.string.file_saved_status, saved)
+            binding.plainFileHint.setText(R.string.file_plain_result_hint)
+            binding.btnPickPlainFile.isVisible = false
         }
     }
 
-    override fun onResume() {
-        super.onResume()
-        // 从设置页返回时按开关刷新文本框与按钮可见性
-        applyModeVisibility()
+    private fun refreshCipherFilePanel() {
+        val resultRole = operation == Operation.ENCRYPT
+        if (resultRole) {
+            val saved = lastEncryptedName
+            binding.cipherFileStatus.text =
+                if (saved == null) getString(R.string.file_cipher_result_empty)
+                else getString(R.string.file_saved_status, saved)
+            binding.cipherFileHint.setText(R.string.file_cipher_result_hint)
+            binding.btnPickCipherFile.isVisible = false
+        } else {
+            val name = cipherSourceName
+            binding.cipherFileStatus.text =
+                name ?: getString(R.string.file_cipher_none)
+            binding.cipherFileHint.setText(R.string.file_cipher_source_hint)
+            binding.btnPickCipherFile.isVisible = true
+            binding.btnPickCipherFile.setText(
+                if (name == null) R.string.btn_pick_cipher_file else R.string.btn_change_cipher_file
+            )
+        }
     }
 
-    /**
-     * 按文件模式开关设置界面状态：
-     * - 明文从 txt 加载（开）：明文框变灰禁用，复制/粘贴/清空禁用，仅显示“打开 txt 文件”
-     * - 密文输出为 bin（开）：密文框变灰禁用，复制/粘贴/清空禁用，仅显示“打开 bin 文件”
-     */
-    private fun applyModeVisibility() {
-        val plainTxt = plainFromTxt()
-        val cipherBin = cipherToBin()
-
-        // 明文侧
-        binding.inputLayout.isEnabled = !plainTxt
-        binding.inputEdit.isEnabled = !plainTxt
-        binding.btnCopyPlain.isEnabled = !plainTxt
-        binding.btnPastePlain.isEnabled = !plainTxt
-        binding.btnClearPlain.isEnabled = !plainTxt
-        binding.btnOpenFilePlain.visibility = if (plainTxt) View.VISIBLE else View.GONE
-
-        // 密文侧
-        binding.cipherLayout.isEnabled = !cipherBin
-        binding.cipherEdit.isEnabled = !cipherBin
-        binding.btnCopyCipher.isEnabled = !cipherBin
-        binding.btnPasteCipher.isEnabled = !cipherBin
-        binding.btnClearCipher.isEnabled = !cipherBin
-        binding.btnOpenFile.visibility = if (cipherBin) View.VISIBLE else View.GONE
+    /** 忙碌时禁用所有能改变任务或输入的动作，并显示主按钮进度与文案。 */
+    private fun setProcessing(value: Boolean) {
+        processing = value
+        applyProcessingState()
     }
 
-    /**
-     * 加密：按文件模式开关选择路径
-     * - 明文源：明文框（关）或 txt 文件（开）
-     * - 密文去向：密文框 Base64（关）或 bin 文件（开）
-     */
-    private fun encryptInput() {
+    private fun applyProcessingState() {
+        val enabled = !processing
+        binding.progressIndicator.isVisible = processing
+        binding.btnAction.isEnabled = enabled
+        binding.btnAction.setText(actionLabelRes())
+        binding.btnAction.setIconResource(
+            if (operation == Operation.ENCRYPT) R.drawable.ic_lock else R.drawable.ic_lock_open
+        )
+
+        binding.keyEdit.isEnabled = enabled
+        binding.inputEdit.isEnabled = enabled
+        binding.cipherEdit.isEnabled = enabled
+        setGroupEnabled(binding.operationGroup, enabled)
+        setGroupEnabled(binding.plainModeGroup, enabled)
+        setGroupEnabled(binding.cipherModeGroup, enabled)
+        binding.btnPickPlainFile.isEnabled = enabled
+        binding.btnPickCipherFile.isEnabled = enabled
+        listOf(
+            binding.btnCopyPlain, binding.btnPastePlain, binding.btnClearPlain,
+            binding.btnCopyCipher, binding.btnPasteCipher, binding.btnClearCipher
+        ).forEach { it.isEnabled = enabled }
+        binding.toolbar.menu.findItem(R.id.action_settings)?.isEnabled = enabled
+    }
+
+    private fun setGroupEnabled(group: ViewGroup, enabled: Boolean) {
+        for (i in 0 until group.childCount) group.getChildAt(i).isEnabled = enabled
+    }
+
+    /** 主按钮文案直接说明来源、结果去向与是否自动复制。 */
+    private fun actionLabelRes(): Int {
+        if (processing) {
+            return if (operation == Operation.ENCRYPT) R.string.btn_encrypting else R.string.btn_decrypting
+        }
+        val plainFile = plainFromTxt()
+        val cipherFile = cipherToBin()
+        return when (operation) {
+            Operation.ENCRYPT -> when {
+                plainFile && cipherFile -> R.string.btn_encrypt_files
+                plainFile -> R.string.btn_encrypt_file_to_text
+                cipherFile -> R.string.btn_encrypt_text_to_file
+                else -> R.string.btn_encrypt_text_to_text
+            }
+            Operation.DECRYPT -> when {
+                plainFile && cipherFile -> R.string.btn_decrypt_files
+                plainFile -> R.string.btn_decrypt_text_to_file
+                cipherFile -> R.string.btn_decrypt_file_to_text
+                else -> R.string.btn_decrypt_text_to_text
+            }
+        }
+    }
+
+    private fun onActionClick() {
         if (processing) return
         val key = currentKey() ?: return
-        if (plainFromTxt()) {
-            val file = pendingPlainFile
-            if (file == null) {
-                showMsg(R.string.msg_need_plain_file)
-                return
-            }
-            if (cipherToBin()) {
-                // txt -> bin：流式加密，选输出位置（bin 类型）
-                pendingFileMode = 0
-                pendingFileInput = file
-                binOutputLauncher.launch(getString(R.string.encrypt_file_name, stripExtension(displayName(file))))
-            } else {
-                // txt -> Base64 密文框
-                encryptFileToBase64(file, key)
-            }
-        } else {
-            val plain = binding.inputEdit.text?.toString().orEmpty()
-            if (plain.isEmpty()) {
-                showMsg(R.string.msg_need_content)
-                return
-            }
-            if (cipherToBin()) {
-                // 明文框文本 -> bin
-                pendingFileMode = 2
-                pendingExportContent = plain
-                binOutputLauncher.launch(getString(R.string.encrypt_text_file_name))
-            } else {
-                // 明文框 -> Base64 密文框（PBKDF2 后台执行）
-                setProcessing(true)
-                lifecycleScope.launch {
-                    try {
-                        val cipher = withContext(Dispatchers.Default) { AesGcmCipher.encrypt(plain, key) }
-                        setProcessing(false)
-                        binding.cipherEdit.setText(cipher)
-                        copyToClipboard(cipher)
-                        showMsg(R.string.msg_encrypted_copied)
-                    } catch (e: CancellationException) {
-                        throw e
-                    } catch (e: Exception) {
-                        setProcessing(false)
-                        showMsg(R.string.msg_encrypt_fail)
+        val plainFile = plainFromTxt()
+        val cipherFile = cipherToBin()
+
+        when (operation) {
+            Operation.ENCRYPT -> {
+                if (plainFile) {
+                    if (plainSourceUri == null) {
+                        showMsg(R.string.msg_need_plain_file)
+                        pickSource(SourceSide.PLAIN)
+                        return
                     }
+                } else if (binding.inputEdit.text.isNullOrEmpty()) {
+                    showMsg(R.string.msg_need_content)
+                    binding.inputEdit.requestFocus()
+                    return
+                }
+                hideKeyboardAndClearFocus()
+                if (cipherFile) {
+                    pendingSaveOperation = Operation.ENCRYPT
+                    val suggested = if (plainFile) {
+                        getString(
+                            R.string.encrypt_file_name,
+                            stripExtension(plainSourceName ?: displayName(plainSourceUri!!))
+                        )
+                    } else {
+                        getString(R.string.encrypt_text_file_name)
+                    }
+                    binOutputLauncher.launch(suggested)
+                } else {
+                    startOperation(Operation.ENCRYPT, key, null)
+                }
+            }
+
+            Operation.DECRYPT -> {
+                if (cipherFile) {
+                    if (cipherSourceUri == null) {
+                        showMsg(R.string.msg_need_cipher_file)
+                        pickSource(SourceSide.CIPHER)
+                        return
+                    }
+                } else if (binding.cipherEdit.text?.toString().orEmpty().isBlank()) {
+                    showMsg(R.string.msg_need_cipher)
+                    binding.cipherEdit.requestFocus()
+                    return
+                }
+                hideKeyboardAndClearFocus()
+                if (plainFile) {
+                    pendingSaveOperation = Operation.DECRYPT
+                    val suggested = if (cipherFile) {
+                        getString(
+                            R.string.decrypt_file_name,
+                            stripExtension(cipherSourceName ?: displayName(cipherSourceUri!!))
+                        )
+                    } else {
+                        getString(R.string.decrypt_text_file_name)
+                    }
+                    txtOutputLauncher.launch(suggested)
+                } else {
+                    startOperation(Operation.DECRYPT, key, null)
                 }
             }
         }
     }
 
-    /**
-     * 解密：按文件模式开关选择路径
-     * - 密文源：密文框（关）或 bin 文件（开）
-     * - 明文去向：明文框（关）或 txt 文件（开）
-     */
-    private fun decryptInput() {
-        if (processing) return
+    private fun onSaveDestinationChosen(operationForSave: Operation, uri: Uri?) {
+        pendingSaveOperation = null
+        if (uri == null) return
+        val sourceUri = when {
+            operationForSave == Operation.ENCRYPT && plainFromTxt() -> plainSourceUri
+            operationForSave == Operation.DECRYPT && cipherToBin() -> cipherSourceUri
+            else -> null
+        }
+        if (sourceUri != null && sourceUri == uri) {
+            showMsg(R.string.msg_output_same_as_input)
+            return
+        }
         val key = currentKey() ?: return
-        if (cipherToBin()) {
-            val file = pendingCipherFile
-            if (file == null) {
-                showMsg(R.string.msg_need_cipher_file)
-                return
-            }
-            if (plainFromTxt()) {
-                // bin -> txt：流式解密，选输出位置（txt 类型）
-                pendingFileMode = 1
-                pendingFileInput = file
-                txtOutputLauncher.launch(getString(R.string.decrypt_file_name, stripExtension(displayName(file))))
-            } else {
-                // bin -> 明文框（流式解到内存）
-                decryptFileToPlainText(file, key)
-            }
-        } else {
-            val cipher = binding.cipherEdit.text?.toString().orEmpty().trim()
-            if (cipher.isEmpty()) {
-                showMsg(R.string.msg_no_cipher)
-                return
-            }
-            if (plainFromTxt()) {
-                // 密文框 Base64 -> txt 文件
-                pendingFileMode = 3
-                pendingExportContent = cipher
-                txtOutputLauncher.launch(getString(R.string.decrypt_text_file_name))
-            } else {
-                // 密文框 -> 明文框（PBKDF2 后台执行）
-                setProcessing(true)
-                lifecycleScope.launch {
-                    try {
-                        val plain = withContext(Dispatchers.Default) { AesGcmCipher.decrypt(cipher, key) }
-                        setProcessing(false)
-                        binding.inputEdit.setText(plain)
-                        showMsg(R.string.msg_decrypted)
-                    } catch (e: CancellationException) {
-                        throw e
-                    } catch (e: Exception) {
-                        setProcessing(false)
-                        showMsg(e.message ?: getString(R.string.msg_decrypt_fail))
+        startOperation(operationForSave, key, uri)
+    }
+
+    private fun startOperation(selected: Operation, key: String, outputUri: Uri?) {
+        if (processing) return
+        setProcessing(true)
+        lifecycleScope.launch {
+            try {
+                when (val result = executeOperation(selected, key, outputUri)) {
+                    is OperationResult.Text -> applyTextResult(selected, result.value)
+                    is OperationResult.File -> {
+                        if (selected == Operation.ENCRYPT) {
+                            lastEncryptedName = result.displayName
+                            showMsg(getString(R.string.msg_file_encrypted_saved, result.displayName))
+                        } else {
+                            lastDecryptedName = result.displayName
+                            showMsg(getString(R.string.msg_file_decrypted_saved, result.displayName))
+                        }
+                        refreshUi()
+                        revealOutput()
                     }
                 }
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: Exception) {
+                val fallback = if (selected == Operation.ENCRYPT) R.string.msg_encrypt_fail else R.string.msg_decrypt_fail
+                showMsg(e.message ?: getString(fallback))
+            } finally {
+                setProcessing(false)
+            }
+        }
+    }
+
+    private fun applyTextResult(selected: Operation, value: String) {
+        if (selected == Operation.ENCRYPT) {
+            binding.cipherEdit.setText(value)
+            binding.cipherEdit.setSelection(0)
+            copyToClipboard(value)
+            showMsg(R.string.msg_encrypted_copied)
+            revealOutput()
+        } else {
+            binding.inputEdit.setText(value)
+            binding.inputEdit.setSelection(0)
+            showMsg(R.string.msg_decrypted)
+            revealOutput()
+        }
+    }
+
+    /** 操作成功后把输出卡片滚入视野；大屏无需滚动时调用无副作用。 */
+    private fun revealOutput() {
+        binding.scrollView.post { binding.scrollView.fullScroll(View.FOCUS_DOWN) }
+    }
+
+    /** 所有四种组合（文本/文件 × 加密/解密）集中在这里，结果只在校验/认证成功后写回 UI。 */
+    private suspend fun executeOperation(
+        selected: Operation,
+        key: String,
+        outputUri: Uri?
+    ): OperationResult {
+        val plainFile = plainFromTxt()
+        val cipherFile = cipherToBin()
+
+        if (selected == Operation.ENCRYPT) {
+            return when {
+                !plainFile && !cipherFile -> {
+                    val plain = binding.inputEdit.text?.toString().orEmpty()
+                    val cipher = withContext(Dispatchers.Default) { AesGcmCipher.encrypt(plain, key) }
+                    OperationResult.Text(cipher)
+                }
+
+                plainFile && !cipherFile -> {
+                    val input = plainSourceUri ?: throw IOException("未选择明文文件")
+                    val text = withContext(Dispatchers.IO) {
+                        openRequiredInput(input).use { readUtf8Limited(it, maxTextBytes) }
+                    }
+                    val cipher = withContext(Dispatchers.Default) { AesGcmCipher.encrypt(text, key) }
+                    OperationResult.Text(cipher)
+                }
+
+                !plainFile && cipherFile -> {
+                    val output = outputUri ?: throw IOException("未选择保存位置")
+                    val plain = binding.inputEdit.text?.toString().orEmpty()
+                    val name = withContext(Dispatchers.IO) {
+                        val out = contentResolver.openOutputStream(output) ?: throw IOException("无法保存文件")
+                        out.use {
+                            FileCipher.encryptFile(
+                                ByteArrayInputStream(plain.toByteArray(Charsets.UTF_8)),
+                                it,
+                                key
+                            )
+                        }
+                        displayName(output)
+                    }
+                    OperationResult.File(output, name)
+                }
+
+                else -> {
+                    val input = plainSourceUri ?: throw IOException("未选择明文文件")
+                    val output = outputUri ?: throw IOException("未选择保存位置")
+                    val name = withContext(Dispatchers.IO) {
+                        openRequiredInput(input).use { ins ->
+                            val out = contentResolver.openOutputStream(output) ?: throw IOException("无法保存文件")
+                            out.use { FileCipher.encryptFile(ins, it, key) }
+                        }
+                        displayName(output)
+                    }
+                    OperationResult.File(output, name)
+                }
+            }
+        }
+
+        return when {
+            !cipherFile && !plainFile -> {
+                val cipher = binding.cipherEdit.text?.toString().orEmpty()
+                val plain = withContext(Dispatchers.Default) { AesGcmCipher.decrypt(cipher, key) }
+                OperationResult.Text(plain)
+            }
+
+            !cipherFile && plainFile -> {
+                val output = outputUri ?: throw IOException("未选择保存位置")
+                val cipher = binding.cipherEdit.text?.toString().orEmpty()
+                val plain = withContext(Dispatchers.Default) { AesGcmCipher.decrypt(cipher, key) }
+                val name = withContext(Dispatchers.IO) {
+                    val out = contentResolver.openOutputStream(output) ?: throw IOException("无法保存文件")
+                    out.use { it.write(plain.toByteArray(Charsets.UTF_8)) }
+                    displayName(output)
+                }
+                OperationResult.File(output, name)
+            }
+
+            cipherFile && !plainFile -> {
+                val input = cipherSourceUri ?: throw IOException("未选择密文文件")
+                val plain = withContext(Dispatchers.IO) {
+                    val bytes = ByteArrayOutputStream()
+                    FileCipher.decryptFile(
+                        openInput = { openRequiredInput(input) },
+                        openOutput = { bytes },
+                        password = key,
+                        maxPlaintextBytes = maxTextBytes
+                    )
+                    bytes.toString(Charsets.UTF_8.name())
+                }
+                OperationResult.Text(plain)
+            }
+
+            else -> {
+                val input = cipherSourceUri ?: throw IOException("未选择密文文件")
+                val output = outputUri ?: throw IOException("未选择保存位置")
+                val name = withContext(Dispatchers.IO) {
+                    FileCipher.decryptFile(
+                        openInput = { openRequiredInput(input) },
+                        openOutput = {
+                            contentResolver.openOutputStream(output) ?: throw IOException("无法保存文件")
+                        },
+                        password = key
+                    )
+                    displayName(output)
+                }
+                OperationResult.File(output, name)
             }
         }
     }
@@ -309,262 +597,91 @@ class MainActivity : AppCompatActivity() {
         val key = binding.keyEdit.text?.toString().orEmpty()
         if (key.isEmpty()) {
             showMsg(R.string.msg_need_key)
+            binding.keyEdit.requestFocus()
             return null
         }
         return key
     }
 
-    /** 加解密期间禁用操作按钮，防止重复点击 */
-    private fun setProcessing(value: Boolean) {
-        processing = value
-        binding.btnEncrypt.isEnabled = !value
-        binding.btnDecrypt.isEnabled = !value
+    private fun pickSource(side: SourceSide) {
+        if (processing) return
+        pendingPickSide = side
+        hideKeyboardAndClearFocus()
+        val mimeTypes = when (side) {
+            SourceSide.PLAIN -> arrayOf("text/plain")
+            SourceSide.CIPHER -> arrayOf("*/*")
+        }
+        sourceOpenLauncher.launch(mimeTypes)
     }
 
-    /** 密文卡片“打开文件”：bin 模式开启时选择密文源（bin），否则载入密文框 */
-    private fun openCipherFile() {
-        if (cipherToBin()) {
-            pendingOpenRole = 3
-            fileOpenLauncher.launch(arrayOf("*/*"))
-        } else {
-            pendingOpenRole = 1
-            fileOpenLauncher.launch(arrayOf("text/plain"))
+    private fun openRequiredInput(uri: Uri): InputStream =
+        contentResolver.openInputStream(uri) ?: throw IOException("无法打开文件")
+
+    private fun takeReadPermission(uri: Uri) {
+        runCatching {
+            contentResolver.takePersistableUriPermission(uri, Intent.FLAG_GRANT_READ_URI_PERMISSION)
         }
     }
 
-    /** 明文卡片“打开文件”：txt 模式开启时选择明文源（txt），否则载入明文框 */
-    private fun openPlainFile() {
-        if (plainFromTxt()) {
-            pendingOpenRole = 2
-            fileOpenLauncher.launch(arrayOf("text/plain"))
-        } else {
-            pendingOpenRole = 0
-            fileOpenLauncher.launch(arrayOf("text/plain"))
-        }
-    }
-
-    private fun loadFileInto(uri: android.net.Uri, target: TextInputEditText) {
-        // 先检查文件大小：超大文件直接拒绝，避免 setText 大文本卡死主线程
-        val size = runCatching {
-            contentResolver.openAssetFileDescriptor(uri, "r")?.use { it.length }
-        }.getOrNull()
-        if (size != null && size > maxFileBytes) {
-            showMsg(getString(R.string.msg_file_too_large, size / 1024, maxFileBytes / 1024))
-            return
-        }
-        // 大文件读取在后台线程，先显示加载提示，避免界面看起来没反应
-        loadingSnackbar = Snackbar.make(binding.root, R.string.msg_file_loading, Snackbar.LENGTH_INDEFINITE)
-        loadingSnackbar?.show()
-        lifecycleScope.launch {
-            val result = runCatching {
-                withContext(Dispatchers.IO) {
-                    contentResolver.openInputStream(uri)?.use { input ->
-                        readUtf8Limited(input, maxFileBytes)
-                    } ?: throw IOException("无法打开文件")
-                }
-            }
-            val text = result.getOrNull()
-            if (text.isNullOrEmpty()) {
-                loadingSnackbar?.dismiss()
-                loadingSnackbar = null
-                showMsg(result.exceptionOrNull()?.message ?: getString(R.string.msg_file_read_fail))
-            } else {
-                // 分块渐进填充：避免一次性 setText 大文本卡死主线程（加载提示全程可见）
-                fillTextGradually(target, text)
+    private fun releaseReadPermission(old: Uri?, replacement: Uri) {
+        if (old != null && old != replacement) {
+            runCatching {
+                contentResolver.releasePersistableUriPermission(old, Intent.FLAG_GRANT_READ_URI_PERMISSION)
             }
         }
     }
 
-    /**
-     * 把大文本分块（4KB/块）逐块 append 到输入框，每块之间让出主线程允许界面绘制。
-     * 填充完成才关闭加载提示并显示成功提示。
-     */
-    private fun fillTextGradually(target: TextInputEditText, text: String) {
-        target.setText("")
-        val chunkSize = 16 * 1024
-        var index = 0
-        fun fillNext() {
-            if (index < text.length) {
-                val end = minOf(index + chunkSize, text.length)
-                target.append(text.substring(index, end))
-                index = end
-                target.post { fillNext() }
-            } else {
-                loadingSnackbar?.dismiss()
-                loadingSnackbar = null
-                showMsg(R.string.msg_file_loaded)
+    private fun hideKeyboardAndClearFocus() {
+        val imm = getSystemService(Context.INPUT_METHOD_SERVICE) as InputMethodManager
+        imm.hideSoftInputFromWindow(binding.root.windowToken, 0)
+        binding.root.findFocus()?.clearFocus()
+    }
+
+    /** 读取 UTF-8 文本并强制字节上限，避免先整份读入内存再检查大小。 */
+    private fun readUtf8Limited(input: InputStream, maxBytes: Long): String {
+        val out = ByteArrayOutputStream()
+        val buffer = ByteArray(16 * 1024)
+        var total = 0L
+        while (true) {
+            val read = input.read(buffer)
+            if (read < 0) break
+            if (read == 0) continue
+            total += read
+            if (total > maxBytes) {
+                throw IllegalArgumentException(
+                    getString(R.string.msg_file_too_large, (total + 1023) / 1024, maxBytes / 1024)
+                )
             }
+            out.write(buffer, 0, read)
         }
-        fillNext()
+        return out.toString(Charsets.UTF_8.name())
     }
 
     private fun prefs() = getSharedPreferences(SettingsActivity.PREFS_NAME, Context.MODE_PRIVATE)
 
-    /** 文件模式开关：明文从 txt 加载（明文框隐藏） */
     private fun plainFromTxt() = prefs().getBoolean(SettingsActivity.KEY_PLAIN_FROM_TXT, false)
 
-    /** 文件模式开关：密文输出为 bin（密文框隐藏） */
     private fun cipherToBin() = prefs().getBoolean(SettingsActivity.KEY_CIPHER_TO_BIN, false)
 
-    /** 去掉文件扩展名（用于建议输出文件名） */
     private fun stripExtension(name: String): String {
         val idx = name.lastIndexOf('.')
         return if (idx > 0) name.substring(0, idx) else name
     }
 
-    /** 后台流式加解密文件（文件 -> 文件），过程中显示不定进度提示 */
-    private fun processFileStream(input: android.net.Uri, output: android.net.Uri, encrypt: Boolean) {
-        val key = currentKey() ?: return
-        loadingSnackbar = Snackbar.make(
-            binding.root,
-            if (encrypt) R.string.msg_file_encrypting else R.string.msg_file_decrypting,
-            Snackbar.LENGTH_INDEFINITE
-        )
-        loadingSnackbar?.show()
-        lifecycleScope.launch {
-            val result = runCatching {
-                withContext(Dispatchers.IO) {
-                    if (encrypt) {
-                        val ins = contentResolver.openInputStream(input) ?: throw IOException("无法打开文件")
-                        ins.use { inputStream ->
-                            val outs = contentResolver.openOutputStream(output) ?: throw IOException("无法保存文件")
-                            outs.use { outputStream ->
-                                FileCipher.encryptFile(inputStream, outputStream, key)
-                            }
-                        }
-                    } else {
-                        FileCipher.decryptFile(
-                            openInput = {
-                                contentResolver.openInputStream(input) ?: throw IOException("无法打开文件")
-                            },
-                            openOutput = {
-                                contentResolver.openOutputStream(output) ?: throw IOException("无法保存文件")
-                            },
-                            password = key
-                        )
-                    }
+    /** 从系统文件选择器 URI 中取显示名，用于状态面板和建议输出文件名。 */
+    private fun displayName(uri: Uri): String {
+        runCatching {
+            contentResolver.query(uri, arrayOf(OpenableColumns.DISPLAY_NAME), null, null, null)?.use { cursor ->
+                if (cursor.moveToFirst()) {
+                    val name = cursor.getString(0)
+                    if (!name.isNullOrBlank()) return name
                 }
-            }
-            loadingSnackbar?.dismiss()
-            loadingSnackbar = null
-            result.onSuccess {
-                showMsg(if (encrypt) R.string.msg_file_encrypted else R.string.msg_file_decrypted)
-            }.onFailure { e ->
-                showMsg(e.message ?: getString(if (encrypt) R.string.msg_encrypt_fail else R.string.msg_decrypt_fail))
-            }
-        }
-    }
-
-    /** 明文框文本 -> bin 文件（文本流式加密） */
-    private fun processTextToBin(text: String, output: android.net.Uri) {
-        val key = currentKey() ?: return
-        loadingSnackbar = Snackbar.make(binding.root, R.string.msg_file_encrypting, Snackbar.LENGTH_INDEFINITE)
-        loadingSnackbar?.show()
-        lifecycleScope.launch {
-            val result = runCatching {
-                withContext(Dispatchers.IO) {
-                    contentResolver.openOutputStream(output)?.use { out ->
-                        FileCipher.encryptFile(ByteArrayInputStream(text.toByteArray(Charsets.UTF_8)), out, key)
-                    } ?: throw IOException("无法打开文件")
-                }
-            }
-            loadingSnackbar?.dismiss()
-            loadingSnackbar = null
-            result.onSuccess { showMsg(R.string.msg_file_encrypted) }
-                .onFailure { e -> showMsg(e.message ?: getString(R.string.msg_encrypt_fail)) }
-        }
-    }
-
-    /** 密文框 Base64 文本 -> txt 文件（解密后写出） */
-    private fun processTextToFile(cipherText: String, output: android.net.Uri) {
-        val key = currentKey() ?: return
-        loadingSnackbar = Snackbar.make(binding.root, R.string.msg_file_decrypting, Snackbar.LENGTH_INDEFINITE)
-        loadingSnackbar?.show()
-        lifecycleScope.launch {
-            val result = runCatching {
-                val plain = withContext(Dispatchers.Default) { AesGcmCipher.decrypt(cipherText, key) }
-                withContext(Dispatchers.IO) {
-                    contentResolver.openOutputStream(output)?.use { out ->
-                        out.write(plain.toByteArray(Charsets.UTF_8))
-                    } ?: throw IOException("无法打开文件")
-                }
-            }
-            loadingSnackbar?.dismiss()
-            loadingSnackbar = null
-            result.onSuccess { showMsg(R.string.msg_file_decrypted) }
-                .onFailure { e -> showMsg(e.message ?: getString(R.string.msg_decrypt_fail)) }
-        }
-    }
-
-    /** bin 文件 -> 明文框（流式解密到内存，限大小） */
-    private fun decryptFileToPlainText(file: android.net.Uri, key: String) {
-        setProcessing(true)
-        loadingSnackbar = Snackbar.make(binding.root, R.string.msg_file_decrypting, Snackbar.LENGTH_INDEFINITE)
-        loadingSnackbar?.show()
-        lifecycleScope.launch {
-            val result = runCatching {
-                withContext(Dispatchers.IO) {
-                    val bos = ByteArrayOutputStream()
-                    FileCipher.decryptFile(
-                        openInput = {
-                            contentResolver.openInputStream(file) ?: throw IOException("无法打开文件")
-                        },
-                        openOutput = { bos },
-                        password = key,
-                        maxPlaintextBytes = maxFileBytes
-                    )
-                    bos.toString(Charsets.UTF_8.name())
-                }
-            }
-            setProcessing(false)
-            loadingSnackbar?.dismiss()
-            loadingSnackbar = null
-            result.onSuccess { plain ->
-                binding.inputEdit.setText(plain)
-                showMsg(R.string.msg_decrypted)
-            }.onFailure { e ->
-                showMsg(e.message ?: getString(R.string.msg_decrypt_fail))
-            }
-        }
-    }
-
-    /** txt 文件 -> Base64 密文框（读取限大小后加密） */
-    private fun encryptFileToBase64(file: android.net.Uri, key: String) {
-        setProcessing(true)
-        loadingSnackbar = Snackbar.make(binding.root, R.string.msg_file_loading, Snackbar.LENGTH_INDEFINITE)
-        loadingSnackbar?.show()
-        lifecycleScope.launch {
-            val result = runCatching {
-                val text = withContext(Dispatchers.IO) {
-                    contentResolver.openInputStream(file)?.use { readUtf8Limited(it, maxFileBytes) }
-                } ?: throw IOException("无法打开文件")
-                withContext(Dispatchers.Default) { AesGcmCipher.encrypt(text, key) }
-            }
-            setProcessing(false)
-            loadingSnackbar?.dismiss()
-            loadingSnackbar = null
-            result.onSuccess { cipher ->
-                binding.cipherEdit.setText(cipher)
-                copyToClipboard(cipher)
-                showMsg(R.string.msg_encrypted_copied)
-            }.onFailure { e ->
-                showMsg(e.message ?: getString(R.string.msg_encrypt_fail))
-            }
-        }
-    }
-
-    /** 从系统文件选择器得到的 uri 中取显示名（用于建议输出文件名） */
-    private fun displayName(uri: android.net.Uri): String {
-        contentResolver.query(uri, null, null, null, null)?.use { cursor ->
-            if (cursor.moveToFirst()) {
-                val idx = cursor.getColumnIndex(OpenableColumns.DISPLAY_NAME)
-                if (idx >= 0) return cursor.getString(idx) ?: "file"
             }
         }
         return "file"
     }
 
-    /** 复制明文框内容 */
+    /** 复制明文框内容（共享剪贴板，随后定时尝试清理）。 */
     private fun copyPlain() {
         val plain = binding.inputEdit.text?.toString().orEmpty()
         if (plain.isEmpty()) {
@@ -576,7 +693,6 @@ class MainActivity : AppCompatActivity() {
         showMsg(R.string.msg_copied)
     }
 
-    /** 从剪贴板粘贴到明文框 */
     private fun pasteIntoPlain() {
         val text = clipboardText()
         if (text.isNullOrEmpty()) {
@@ -588,7 +704,6 @@ class MainActivity : AppCompatActivity() {
         showMsg(R.string.msg_pasted)
     }
 
-    /** 从剪贴板粘贴到密文框（QQ / 微信复制的密文入口） */
     private fun pasteIntoCipher() {
         val text = clipboardText()
         if (text.isNullOrEmpty()) {
@@ -600,7 +715,6 @@ class MainActivity : AppCompatActivity() {
         showMsg(R.string.msg_pasted)
     }
 
-    /** 一键复制密文 */
     private fun copyCipher() {
         val cipher = binding.cipherEdit.text?.toString().orEmpty()
         if (cipher.isEmpty()) {
@@ -625,7 +739,7 @@ class MainActivity : AppCompatActivity() {
             ?.toString()
     }
 
-    /** 只清理本应用刚复制的明文；期间若剪贴板已被别的内容替换则不动。 */
+    /** 仅清理本应用刚复制的明文；期间若剪贴板已被别的内容替换则不动。 */
     private fun scheduleClipboardClear(text: String) {
         clearClipboardRunnable?.let { clipboardHandler.removeCallbacks(it) }
         val runnable = Runnable {
@@ -644,28 +758,58 @@ class MainActivity : AppCompatActivity() {
         clipboardHandler.postDelayed(runnable, CLIPBOARD_CLEAR_DELAY_MS)
     }
 
-    /** 读取 UTF-8 文本并强制字节上限，避免先整份读入内存再检查大小。 */
-    private fun readUtf8Limited(input: InputStream, maxBytes: Long): String {
-        val out = ByteArrayOutputStream()
-        val buffer = ByteArray(16 * 1024)
-        var total = 0L
-        while (true) {
-            val read = input.read(buffer)
-            if (read < 0) break
-            if (read == 0) continue
-            total += read
-            if (total > maxBytes) {
-                throw IllegalArgumentException(
-                    getString(
-                        R.string.msg_file_too_large,
-                        (total + 1023) / 1024,
-                        maxBytes / 1024
-                    )
-                )
-            }
-            out.write(buffer, 0, read)
+    private fun showMsg(resId: Int) = showMsg(getString(resId))
+
+    private fun showMsg(msg: String) {
+        Snackbar.make(binding.root, msg, Snackbar.LENGTH_SHORT).show()
+    }
+
+    private fun applyRootInsets() {
+        ViewCompat.setOnApplyWindowInsetsListener(binding.root) { view, insets ->
+            val bars = insets.getInsets(
+                WindowInsetsCompat.Type.systemBars() or WindowInsetsCompat.Type.ime()
+            )
+            view.setPadding(bars.left, bars.top, bars.right, bars.bottom)
+            WindowInsetsCompat.CONSUMED
         }
-        return out.toString(Charsets.UTF_8.name())
+    }
+
+    private fun restoreState(state: Bundle?) {
+        if (state == null) return
+        operation = state.getString(KEY_OPERATION)?.let { name ->
+            runCatching { Operation.valueOf(name) }.getOrNull()
+        } ?: Operation.ENCRYPT
+        pendingSaveOperation = state.getString(KEY_PENDING_SAVE)?.let { name ->
+            runCatching { Operation.valueOf(name) }.getOrNull()
+        }
+        pendingPickSide = state.getString(KEY_PENDING_PICK)?.let { name ->
+            runCatching { SourceSide.valueOf(name) }.getOrNull()
+        }
+        plainSourceUri = state.getString(KEY_PLAIN_URI)?.let(Uri::parse)
+        plainSourceName = state.getString(KEY_PLAIN_NAME)
+        cipherSourceUri = state.getString(KEY_CIPHER_URI)?.let(Uri::parse)
+        cipherSourceName = state.getString(KEY_CIPHER_NAME)
+        lastEncryptedName = state.getString(KEY_LAST_ENCRYPTED)
+        lastDecryptedName = state.getString(KEY_LAST_DECRYPTED)
+        if (plainSourceUri != null && plainSourceName == null) {
+            plainSourceName = runCatching { displayName(plainSourceUri!!) }.getOrNull()
+        }
+        if (cipherSourceUri != null && cipherSourceName == null) {
+            cipherSourceName = runCatching { displayName(cipherSourceUri!!) }.getOrNull()
+        }
+    }
+
+    override fun onSaveInstanceState(outState: Bundle) {
+        super.onSaveInstanceState(outState)
+        outState.putString(KEY_OPERATION, operation.name)
+        outState.putString(KEY_PENDING_SAVE, pendingSaveOperation?.name)
+        outState.putString(KEY_PENDING_PICK, pendingPickSide?.name)
+        outState.putString(KEY_PLAIN_URI, plainSourceUri?.toString())
+        outState.putString(KEY_PLAIN_NAME, plainSourceName)
+        outState.putString(KEY_CIPHER_URI, cipherSourceUri?.toString())
+        outState.putString(KEY_CIPHER_NAME, cipherSourceName)
+        outState.putString(KEY_LAST_ENCRYPTED, lastEncryptedName)
+        outState.putString(KEY_LAST_DECRYPTED, lastDecryptedName)
     }
 
     override fun onDestroy() {
@@ -674,13 +818,16 @@ class MainActivity : AppCompatActivity() {
         super.onDestroy()
     }
 
-    private fun showMsg(resId: Int) = showMsg(getString(resId))
-
-    private fun showMsg(msg: String) {
-        Snackbar.make(binding.root, msg, Snackbar.LENGTH_SHORT).show()
-    }
-
     companion object {
         private const val CLIPBOARD_CLEAR_DELAY_MS = 60_000L
+        private const val KEY_OPERATION = "ui_operation"
+        private const val KEY_PENDING_SAVE = "ui_pending_save"
+        private const val KEY_PENDING_PICK = "ui_pending_pick"
+        private const val KEY_PLAIN_URI = "ui_plain_uri"
+        private const val KEY_PLAIN_NAME = "ui_plain_name"
+        private const val KEY_CIPHER_URI = "ui_cipher_uri"
+        private const val KEY_CIPHER_NAME = "ui_cipher_name"
+        private const val KEY_LAST_ENCRYPTED = "ui_last_encrypted"
+        private const val KEY_LAST_DECRYPTED = "ui_last_decrypted"
     }
 }
