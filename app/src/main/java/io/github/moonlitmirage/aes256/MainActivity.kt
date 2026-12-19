@@ -219,8 +219,11 @@ class MainActivity : AppCompatActivity() {
         }
 
         // 用户手动改动过口令框任何字符，就清空自动合成状态；之后整段文本视为原始口令。
-        binding.keyEdit.doAfterTextChanged {
-            if (!writingGeneratedPassword && autoPasswordState != null) {
+        binding.keyEdit.doAfterTextChanged { editable ->
+            val state = autoPasswordState
+            // 某些控件（如显示/隐藏密码切换）会以相同文本重新 setText 并触发回调；
+            // 只有文本真的不再等于上次生成的完整口令时才视为用户编辑。
+            if (!writingGeneratedPassword && state != null && editable?.toString() != state.full) {
                 autoPasswordState = null
                 refreshAutoPasswordUi()
             }
@@ -692,10 +695,12 @@ class MainActivity : AppCompatActivity() {
         try {
             binding.keyEdit.setText(full)
             binding.keyEdit.setSelection(full.length)
+            // 切换明文显示时 Material 的眼睛按钮可能以相同文本再次 setText 并触发监听；
+            // 放在 writingGeneratedPassword 保护范围内，避免刚生成的状态被误清空。
+            revealGeneratedPassword()
         } finally {
             writingGeneratedPassword = false
         }
-        revealGeneratedPassword()
         refreshAutoPasswordUi()
         return full
     }
