@@ -241,16 +241,17 @@ class MainActivity : AppCompatActivity() {
 
         updatingUi = true
         try {
-            binding.operationGroup.check(
-                if (operation == Operation.ENCRYPT) R.id.btnOpEncrypt else R.id.btnOpDecrypt
-            )
+            // 不能只依赖 MaterialButtonToggleGroup.check()：按钮组在处理中曾被逐个禁用时，
+            // check() 可能不更新子按钮的 checked 状态，造成两个按钮同时呈选中态。
+            // 这里直接为每个子按钮设置互斥的 isChecked。
             binding.btnOpEncrypt.isChecked = operation == Operation.ENCRYPT
             binding.btnOpDecrypt.isChecked = operation == Operation.DECRYPT
             binding.cardTitle.setText(cardTitleRes(work))
             binding.btnSourceFile.setText(
                 if (operation == Operation.ENCRYPT) R.string.btn_mode_txt_file else R.string.btn_mode_bin_file
             )
-            binding.sourceModeGroup.check(if (sourceFile) R.id.btnSourceFile else R.id.btnSourceText)
+            binding.btnSourceText.isChecked = !sourceFile
+            binding.btnSourceFile.isChecked = sourceFile
 
             binding.inputTextContainer.isVisible = !sourceFile
             binding.inputFilePanel.isVisible = sourceFile
@@ -282,7 +283,8 @@ class MainActivity : AppCompatActivity() {
             binding.btnDestFile.setText(
                 if (operation == Operation.ENCRYPT) R.string.btn_mode_bin_file else R.string.btn_mode_txt_file
             )
-            binding.destinationModeGroup.check(if (destFile) R.id.btnDestFile else R.id.btnDestText)
+            binding.btnDestText.isChecked = !destFile
+            binding.btnDestFile.isChecked = destFile
         } finally {
             updatingUi = false
         }
@@ -496,8 +498,7 @@ class MainActivity : AppCompatActivity() {
                 showMsg(e.message ?: getString(fallback))
             } finally {
                 setProcessing(false)
-                // 处理期间按钮组被禁用，MaterialButtonToggleGroup 在禁用态下可能忽略 check()；
-                // 重新启用后再刷新一次，确保顶部选中态与已经切换的 operation 一致。
+                // 处理期间按钮组被禁用；重新启用后再刷新一次，确保方向与两侧载体选中态一致。
                 refreshUi()
             }
         }
