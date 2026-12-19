@@ -76,6 +76,7 @@ See [FORMAT.md](FORMAT.md) for the complete chunk/AAD rules and known-answer vec
 app/src/main/java/io/github/moonlitmirage/aes256/
 ├── MainActivity.kt          Main screen, document picker, auto-random suffix password, clipboard cleanup
 ├── SettingsActivity.kt      Security settings (auto-random suffix toggle)
+├── AppSettings.kt           Single source of truth for SharedPreferences (file/key names, defaults, accessors)
 └── crypto/
     ├── CryptoSpec.kt        Shared parameters + PBKDF2 (clears temporary copies)
     ├── AutoPassword.kt      256-bit random suffix and composite-password state policy

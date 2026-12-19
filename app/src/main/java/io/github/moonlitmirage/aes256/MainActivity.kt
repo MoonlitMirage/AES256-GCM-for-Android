@@ -50,6 +50,7 @@ import java.io.InputStream
 class MainActivity : AppCompatActivity() {
 
     private lateinit var binding: ActivityMainBinding
+    private val settings by lazy { AppSettings(this) }
 
     private enum class Operation { ENCRYPT, DECRYPT }
 
@@ -248,9 +249,7 @@ class MainActivity : AppCompatActivity() {
             if (useFile != current) {
                 syncInputFromField()
                 if (useFile) hideKeyboardAndClearFocus()
-                prefs().edit()
-                    .putBoolean(if (sideIsPlain) KEY_PLAIN_FROM_TXT else KEY_CIPHER_TO_BIN, useFile)
-                    .apply()
+                if (sideIsPlain) settings.plainFromTxt = useFile else settings.cipherToBin = useFile
                 currentWork().fromResult = false
                 refreshUi()
             }
@@ -265,9 +264,7 @@ class MainActivity : AppCompatActivity() {
             if (useFile != current) {
                 syncInputFromField()
                 if (useFile) hideKeyboardAndClearFocus()
-                prefs().edit()
-                    .putBoolean(if (sideIsCipher) KEY_CIPHER_TO_BIN else KEY_PLAIN_FROM_TXT, useFile)
-                    .apply()
+                if (sideIsCipher) settings.cipherToBin = useFile else settings.plainFromTxt = useFile
                 refreshUi()
             }
         }
@@ -803,14 +800,11 @@ class MainActivity : AppCompatActivity() {
         }
     }
 
-    private fun prefs() = getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
+    private fun autoRandomSuffixEnabled() = settings.autoRandomSuffix
 
-    private fun autoRandomSuffixEnabled() =
-        prefs().getBoolean(KEY_AUTO_RANDOM_SUFFIX, true)
+    private fun plainFromTxt() = settings.plainFromTxt
 
-    private fun plainFromTxt() = prefs().getBoolean(KEY_PLAIN_FROM_TXT, false)
-
-    private fun cipherToBin() = prefs().getBoolean(KEY_CIPHER_TO_BIN, false)
+    private fun cipherToBin() = settings.cipherToBin
 
     private fun stripExtension(name: String): String {
         val idx = name.lastIndexOf('.')
@@ -985,11 +979,6 @@ class MainActivity : AppCompatActivity() {
     }
 
     companion object {
-        private const val PREFS_NAME = "settings"
-        private const val KEY_PLAIN_FROM_TXT = "plain_from_txt"
-        private const val KEY_CIPHER_TO_BIN = "cipher_to_bin"
-        private const val KEY_AUTO_RANDOM_SUFFIX = "auto_random_suffix"
-
         private const val CLIPBOARD_CLEAR_DELAY_MS = 60_000L
         private const val KEY_OPERATION = "ui_operation"
         private const val KEY_PENDING_PICK = "ui_pending_pick"

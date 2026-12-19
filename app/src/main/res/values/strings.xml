@@ -82,7 +82,7 @@
     <!-- 安全设置 -->
     <string name="settings">安全设置</string>
     <string name="settings_section_password">随机增强口令</string>
-    <string name="settings_auto_suffix_switch">每次加密自动追加 256 位随机后缀</string>
-    <string name="settings_auto_suffix_hint">· 加密时会生成 256 位密码学随机后缀，并与你输入的口令拼成完整口令；口令框会自动显示完整内容，可点“复制口令”复制。\n\n· 请把完整口令通过另一渠道单独发给接收方，不要和密文放在同一条消息里。\n\n· 随机后缀只存在于本次运行内存中，不写入磁盘、不绑定设备；退出 App 或回到后台后再加密，会把当前口令框内容整体当作原始口令。\n\n· 解密时不会追加任何后缀，始终原样使用口令框里的完整口令。\n\n· 关闭后恢复为直接使用当前口令加密，不生成后缀。</string>
+    <string name="settings_auto_suffix_switch">每次加密自动追加 %1$d 位随机后缀</string>
+    <string name="settings_auto_suffix_hint">· 加密时会生成 %1$d 位密码学随机后缀，并与你输入的口令拼成完整口令；口令框会自动显示完整内容，可点“复制口令”复制。\n\n· 请把完整口令通过另一渠道单独发给接收方，不要和密文放在同一条消息里。\n\n· 随机后缀只存在于本次运行内存中，不写入磁盘、不绑定设备；退出 App 或回到后台后再加密，会把当前口令框内容整体当作原始口令。\n\n· 解密时不会追加任何后缀，始终原样使用口令框里的完整口令。\n\n· 关闭后恢复为直接使用当前口令加密，不生成后缀。</string>
 
 </resources>

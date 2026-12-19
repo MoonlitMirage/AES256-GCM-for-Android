@@ -76,6 +76,7 @@
 app/src/main/java/io/github/moonlitmirage/aes256/
 ├── MainActivity.kt          主界面、文件选择、自动随机后缀口令、剪贴板清理
 ├── SettingsActivity.kt      安全设置（自动随机后缀开关）
+├── AppSettings.kt           SharedPreferences 唯一事实来源（文件名/键名/默认值/读写）
 └── crypto/
     ├── CryptoSpec.kt        统一参数 + PBKDF2（清理临时密钥副本）
     ├── AutoPassword.kt      256 位随机后缀与合成口令状态判断

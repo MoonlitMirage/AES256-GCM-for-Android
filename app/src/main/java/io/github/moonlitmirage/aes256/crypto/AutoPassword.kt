@@ -29,12 +29,13 @@ internal object AutoPassword {
         '0', '1', '2', '3', '4', '5', '6', '7',
         '8', '9', 'A', 'B', 'C', 'D', 'E', 'F'
     )
+    private val secureRandom = SecureRandom()
 
     /**
      * 生成 256 位随机后缀：32 个安全随机字节转为 64 位大写十六进制，
      * 每 8 位用 '-' 分组。分组连字符不增加也不消耗熵。
      */
-    fun generateSuffix(random: Random = SecureRandom()): String {
+    fun generateSuffix(random: Random = secureRandom): String {
         val bytes = ByteArray(SUFFIX_BYTES)
         random.nextBytes(bytes)
         val hexLength = SUFFIX_BYTES * 2

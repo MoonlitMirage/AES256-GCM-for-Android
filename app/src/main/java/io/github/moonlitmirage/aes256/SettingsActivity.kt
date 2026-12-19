@@ -1,11 +1,11 @@
 package io.github.moonlitmirage.aes256
 
-import android.content.Context
 import android.os.Bundle
 import androidx.appcompat.app.AppCompatActivity
 import androidx.core.view.ViewCompat
 import androidx.core.view.WindowCompat
 import androidx.core.view.WindowInsetsCompat
+import io.github.moonlitmirage.aes256.crypto.AutoPassword
 import io.github.moonlitmirage.aes256.databinding.ActivitySettingsBinding
 
 /**
@@ -28,12 +28,15 @@ class SettingsActivity : AppCompatActivity() {
 
         binding.toolbar.setNavigationOnClickListener { finish() }
 
-        val prefs = getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
-        binding.swAutoRandomSuffix.isChecked =
-            prefs.getBoolean(KEY_AUTO_RANDOM_SUFFIX, true)
+        val settings = AppSettings(this)
+        binding.swAutoRandomSuffix.text =
+            getString(R.string.settings_auto_suffix_switch, AutoPassword.SUFFIX_BITS)
+        binding.tvAutoSuffixHint.text =
+            getString(R.string.settings_auto_suffix_hint, AutoPassword.SUFFIX_BITS)
+        binding.swAutoRandomSuffix.isChecked = settings.autoRandomSuffix
 
         binding.swAutoRandomSuffix.setOnCheckedChangeListener { _, checked ->
-            prefs.edit().putBoolean(KEY_AUTO_RANDOM_SUFFIX, checked).apply()
+            settings.autoRandomSuffix = checked
         }
     }
 
@@ -48,8 +51,4 @@ class SettingsActivity : AppCompatActivity() {
         }
     }
 
-    companion object {
-        const val PREFS_NAME = "settings"
-        const val KEY_AUTO_RANDOM_SUFFIX = "auto_random_suffix"
-    }
 }
