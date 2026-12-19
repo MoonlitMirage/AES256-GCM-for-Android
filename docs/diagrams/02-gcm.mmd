@@ -1,0 +1,26 @@
+flowchart LR
+    subgraph ENC["加密"]
+        direction TB
+        P["明文<br/>N 字节"] --> G1["AES-256-GCM"]
+        K1["密钥（256 位）"] -.-> G1
+        N1["Nonce（12 字节）"] -.-> G1
+        G1 --> C["密文<br/>N 字节 + 16 字节标签"]
+    end
+
+    subgraph DEC["解密"]
+        direction TB
+        C2["密文 + 标签"] --> G2["AES-256-GCM 解密并验签"]
+        K2["同一密钥"] -.-> G2
+        N2["同一 Nonce"] -.-> G2
+        G2 -->|"标签匹配"| P2["明文<br/>N 字节"]
+        G2 -->|"口令错 / 被改动"| FAIL["失败<br/>不输出明文"]
+    end
+
+    classDef key fill:#E8F5E9,stroke:#2E7D32,color:#1B5E20
+    classDef nonce fill:#E3F2FD,stroke:#1565C0,color:#0D47A1
+    classDef ok fill:#FFF3E0,stroke:#EF6C00,color:#E65100
+    classDef bad fill:#FFEBEE,stroke:#C62828,color:#B71C1C
+    class K1,K2 key
+    class N1,N2 nonce
+    class P,C,P2,G1,G2 ok
+    class FAIL bad

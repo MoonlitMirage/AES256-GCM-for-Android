@@ -1,0 +1,32 @@
+flowchart TB
+    subgraph INPUT["你提供的东西"]
+        PWD["口令<br/>（人记得住）"]
+        PT["明文 / 文件内容"]
+    end
+
+    subgraph KDF["1. 把口令变成密钥（每份密文都重新来）"]
+        SALT["随机盐 Salt 16 字节<br/>随密文一起保存，不是秘密"]
+        PBKDF2["PBKDF2-HMAC-SHA256<br/>60 万次迭代"]
+        KEY["256 位派生密钥<br/>只用于这一次加密"]
+    end
+
+    subgraph AEAD["2. AES-256-GCM 认证加密"]
+        NONCE["随机 Nonce / IV 12 字节"]
+        GCM["AES-256-GCM"]
+        OUT["密文（与明文等长）<br/>+ 16 字节认证标签"]
+    end
+
+    PWD --> PBKDF2
+    SALT --> PBKDF2
+    PBKDF2 --> KEY
+    KEY --> GCM
+    NONCE --> GCM
+    PT --> GCM
+    GCM --> OUT
+
+    classDef secret fill:#E8F5E9,stroke:#2E7D32,color:#1B5E20,stroke-width:1.5px
+    classDef random fill:#E3F2FD,stroke:#1565C0,color:#0D47A1,stroke-width:1.5px
+    classDef result fill:#FFF3E0,stroke:#EF6C00,color:#E65100,stroke-width:1.5px
+    class PWD,PT,KEY secret
+    class SALT,NONCE random
+    class PBKDF2,GCM,OUT result

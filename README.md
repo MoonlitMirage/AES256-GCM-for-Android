@@ -3,6 +3,8 @@
 
 A small AES-256-GCM encryption tool for Android. Works with both text and files.
 
+📖 **New to cryptography?** Read the illustrated Chinese guide (Mermaid diagrams, rendered PNGs): [How encryption works](docs/CRYPTO_GUIDE.zh-CN.md).
+
 ## Features
 
 **Interaction design**

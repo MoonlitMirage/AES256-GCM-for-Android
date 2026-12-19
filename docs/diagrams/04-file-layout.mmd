@@ -1,0 +1,16 @@
+flowchart LR
+    subgraph H["文件头：32 字节，全部参与认证"]
+        direction LR
+        M["魔数<br/>CYG2（4B）"] --> S["随机盐<br/>Salt（16B）"]
+        S --> B["随机<br/>baseNonce（12B）"]
+    end
+
+    H --> C0["分块 0<br/>密文 ≤ 64 KiB<br/>+ 16B 标签"]
+    C0 --> C1["分块 1<br/>密文 ≤ 64 KiB<br/>+ 16B 标签"]
+    C1 --> MORE["……"]
+    MORE --> CL["最后一块（final=1）<br/>密文 0..64 KiB<br/>+ 16B 标签"]
+
+    classDef header fill:#E3F2FD,stroke:#1565C0,color:#0D47A1
+    classDef chunk fill:#FFF3E0,stroke:#EF6C00,color:#E65100
+    class M,S,B header
+    class C0,C1,MORE,CL chunk

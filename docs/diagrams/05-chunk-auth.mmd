@@ -1,0 +1,19 @@
+flowchart TB
+    H["32B 文件头<br/>CYG2 + 盐 + baseNonce"] --> AAD["AAD：参与认证但不加密<br/>文件头 + 8B 大端序号 + 1B final 标志"]
+    IDX["块序号 i<br/>0, 1, 2, …"] --> AAD
+    IDX --> N["Nonce_i<br/>= baseNonce 后 8 字节 ⊕ i"]
+    BASE["随机 baseNonce 12B"] --> N
+    KEY["同一文件的派生密钥"] --> G["AES-256-GCM 第 i 块"]
+    N --> G
+    AAD -->|"认证"| G
+    PLAIN["第 i 块明文<br/>≤ 64 KiB"] --> G
+    G --> OUT["第 i 块密文<br/>+ 16B 标签"]
+
+    classDef key fill:#E8F5E9,stroke:#2E7D32,color:#1B5E20
+    classDef nonce fill:#E3F2FD,stroke:#1565C0,color:#0D47A1
+    classDef aad fill:#F3E5F5,stroke:#6A1B9A,color:#4A148C
+    classDef out fill:#FFF3E0,stroke:#EF6C00,color:#E65100
+    class KEY key
+    class BASE,N nonce
+    class AAD aad
+    class G,OUT out

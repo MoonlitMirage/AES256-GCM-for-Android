@@ -1,0 +1,18 @@
+sequenceDiagram
+    autonumber
+    actor U as 用户
+    participant App as 本工具
+    participant RNG as SecureRandom
+    participant KDF as PBKDF2-HMAC-SHA256
+    participant GCM as AES-256-GCM
+
+    U->>App: 输入明文 + 口令
+    App->>RNG: 生成随机数
+    RNG-->>App: 盐 16 字节 + IV 12 字节
+    App->>KDF: 口令 + 盐，迭代 600,000 次
+    KDF-->>App: 256 位密钥
+    App->>GCM: 明文 + 密钥 + IV
+    GCM-->>App: 密文（与明文等长）+ 16 字节标签
+    App->>App: 拼接 盐 + IV + 密文 + 标签
+    App->>App: 整体做 Base64
+    App-->>U: 文本密文（并自动复制到剪贴板）

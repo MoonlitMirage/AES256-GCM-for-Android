@@ -1,0 +1,23 @@
+sequenceDiagram
+    autonumber
+    participant App as 本工具
+    participant In as 输入文件
+    participant GCM as 逐块 GCM 验证
+    participant Out as 最终输出文件
+
+    App->>In: 第 1 遍：从头读取（此时不打开输出）
+    loop 每一个分块
+        In-->>GCM: 密文 + 16B 标签 + 当前块序号
+        GCM-->>App: 校验标签与 AAD，丢弃明文
+    end
+
+    alt 任意块失败 / 超过上限 / 文件不完整
+        App--xOut: 不打开、不写入最终输出
+    else 全部验证通过
+        App->>In: 第 2 遍：重新打开同一份输入
+        loop 每一个分块
+            In-->>GCM: 再次校验并解密
+            GCM-->>Out: 写入该块已认证的明文
+        end
+        App-->>App: 报告解密完成
+    end

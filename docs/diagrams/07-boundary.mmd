@@ -1,0 +1,26 @@
+flowchart TB
+    subgraph LIMIT["算法不负责的边界"]
+        direction LR
+        L1["弱口令 / 短 PIN<br/>可被离线穷举"]
+        L2["Root、恶意软件<br/>恶意输入法、内存读取"]
+        L3["共享口令<br/>不能证明是谁发的"]
+    end
+    subgraph APP["本工具额外做的"]
+        direction LR
+        A1["FLAG_SECURE<br/>阻止截屏"]
+        A2["不申请联网权限"]
+        A3["未认证前不写明文<br/>手动复制明文限时清理"]
+    end
+    subgraph GOOD["密码学层能保证（前提：高熵口令 + 可信设备）"]
+        direction LR
+        G1["机密性<br/>没有口令/密钥读不懂"]
+        G2["完整性<br/>篡改、截断、重排会失败"]
+        G3["随机性<br/>相同明文每次密文不同"]
+    end
+
+    classDef good fill:#E8F5E9,stroke:#2E7D32,color:#1B5E20
+    classDef app fill:#E3F2FD,stroke:#1565C0,color:#0D47A1
+    classDef limit fill:#FFEBEE,stroke:#C62828,color:#B71C1C
+    class G1,G2,G3 good
+    class A1,A2,A3 app
+    class L1,L2,L3 limit

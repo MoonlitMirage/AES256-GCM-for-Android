@@ -2,6 +2,8 @@
 
 一个 Android 端 AES-256-GCM 加解密小工具，支持文本和文件两种模式。
 
+📖 **不懂密码学？** 先看面向普通读者的 Mermaid 图文讲解：[图解加密原理](docs/CRYPTO_GUIDE.zh-CN.md)。
+
 ## 功能
 
 **操作界面**
