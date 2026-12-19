@@ -12,7 +12,6 @@ import org.junit.Test
 import java.io.ByteArrayInputStream
 import java.io.ByteArrayOutputStream
 import java.io.InputStream
-import java.io.SequenceInputStream
 import java.nio.charset.StandardCharsets
 import java.util.Base64
 import javax.crypto.Cipher
@@ -196,40 +195,14 @@ class FileCipherTest {
     }
 
     @Test
-    fun legacyCyptFixtureStillDecryptsAndFailsSafely() {
-        val plain = pattern(3000)
-        val legacy = legacyEncrypt(plain)
+    fun legacyCyptIsRejectedBeforeOpeningOutput() {
+        // 旧版格式即使密码正确也不再解密；在打开输出前直接拒绝，且不因大小做整段读取。
+        val legacy = legacyEncrypt(pattern(3000))
         assertEquals("CYPT", String(legacy.copyOfRange(0, 4), StandardCharsets.US_ASCII))
-        assertArrayEquals(plain, decrypt(legacy))
-
-        val wrongKey = assertDecryptFails(legacy, key = "wrong-legacy-key")
-        assertTrue(wrongKey.message!!.contains("解密失败"))
-
-        val tampered = legacy.copyOf()
-        tampered[tampered.size - 1] = (tampered[tampered.size - 1].toInt() xor 0x01).toByte()
-        assertDecryptFails(tampered)
-
-        val capped = assertDecryptFails(legacy, max = plain.size.toLong() - 1)
-        assertTrue(capped.message!!.contains("上限"))
-    }
-
-    @Test
-    fun oversizedLegacyFileIsRejectedBeforeReadingItAll() {
-        val salt = ByteArray(16) { it.toByte() }
-        val iv = ByteArray(12) { (it + 16).toByte() }
-        val header = "CYPT".toByteArray(StandardCharsets.US_ASCII) + salt + iv
-        val endless = object : InputStream() {
-            override fun read(): Int = 0
-            override fun read(b: ByteArray, off: Int, len: Int): Int {
-                b.fill(0, off, off + len)
-                return len
-            }
-        }
-        val stream = SequenceInputStream(ByteArrayInputStream(header), endless)
         var outputOpened = false
         val error = assertThrows(IllegalArgumentException::class.java) {
             FileCipher.decryptFile(
-                openInput = { stream },
+                openInput = { ByteArrayInputStream(legacy) },
                 openOutput = {
                     outputOpened = true
                     ByteArrayOutputStream()
@@ -237,7 +210,7 @@ class FileCipherTest {
                 password = password
             )
         }
-        assertTrue(error.message!!.contains("64 MB"))
+        assertTrue(error.message!!.contains("不是本工具加密的文件"))
         assertFalse(outputOpened)
     }
 

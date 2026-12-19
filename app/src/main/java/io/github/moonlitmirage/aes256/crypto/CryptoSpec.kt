@@ -21,14 +21,10 @@ internal object CryptoSpec {
 
     const val FILE_CHUNK_BYTES = 64 * 1024
     const val FILE_HEADER_BYTES = 32
-    const val FILE_MAGIC_V2 = "CYG2"
-    const val FILE_MAGIC_V1 = "CYPT"
+    const val FILE_MAGIC = "CYG2"
 
     /** 单密钥最多允许的 GCM 调用次数（块序号 0 .. 2^32-1）。 */
     const val MAX_FILE_CHUNKS = 1L shl 32
-
-    /** 旧版单次 GCM 文件无法真正流式认证，兼容解密时限制整份密文大小。 */
-    const val LEGACY_FILE_MAX_BYTES = 64L * 1024 * 1024
 }
 
 /**

@@ -12,15 +12,13 @@ import javax.crypto.spec.GCMParameterSpec
 /**
  * 文件加解密。
  *
- * 新写入的文件使用版本 2（"CYG2"）分块认证格式：
+ * 仅支持当前 "CYG2" 分块认证格式（不再读取任何旧格式）：
  *   [magic "CYG2" 4B][salt 16B][baseNonce 12B]
  *   后接若干 AES-256-GCM 分块（每块密文 + 16B 标签）。
  *
  * 每个明文块最多 64 KiB，使用 baseNonce 与块序号异或得到的唯一 96 位 nonce；
  * AAD 绑定 32B 头、8B 大端块序号和 1B "是否最后一块"标志。
  * 每块独立 doFinal，内存占用只与块大小相关，不依赖加密提供者的整段缓冲行为。
- *
- * 旧版 "CYPT"（整份文件单次 GCM）仅保留只读兼容解密，并限制在 64 MiB 以内。
  */
 object FileCipher {
 
@@ -31,7 +29,6 @@ object FileCipher {
     private const val TAG_BYTES = CryptoSpec.TAG_BYTES
     private const val CHUNK_BYTES = CryptoSpec.FILE_CHUNK_BYTES
     private const val MAX_CHUNKS = CryptoSpec.MAX_FILE_CHUNKS
-    private const val LEGACY_MAX_BYTES = CryptoSpec.LEGACY_FILE_MAX_BYTES
 
     private const val ERRTXT_INVALID_FILE = "不是本工具加密的文件或文件不完整"
     private const val ERRTXT_WRONG_KEY_OR_TAMPERED = "解密失败：密钥错误、文件已损坏或被篡改"
@@ -39,7 +36,7 @@ object FileCipher {
     private val secureRandom = SecureRandom()
 
     /**
-     * 加密：input 流 -> 新版 "CYG2" 分块密文流。
+     * 加密：input 流 -> "CYG2" 分块密文流。
      * 不关闭调用者传入的流；失败抛 IOException / IllegalArgumentException。
      */
     fun encryptFile(input: InputStream, output: OutputStream, password: String) {
@@ -48,7 +45,7 @@ object FileCipher {
         val key = KeyDerivation.deriveAesKey(password, salt)
 
         val header = ByteArray(HEADER_BYTES)
-        CryptoSpec.FILE_MAGIC_V2.toByteArray(Charsets.US_ASCII).copyInto(header, 0)
+        CryptoSpec.FILE_MAGIC.toByteArray(Charsets.US_ASCII).copyInto(header, 0)
         salt.copyInto(header, MAGIC_BYTES)
         baseNonce.copyInto(header, MAGIC_BYTES + SALT_BYTES)
         output.write(header)
@@ -74,10 +71,9 @@ object FileCipher {
     }
 
     /**
-     * 解密：按标记识别新版分块格式或旧版 "CYPT"。
+     * 解密：只接受 "CYG2" 分块格式，其它标记（包括旧版文件）直接拒绝。
      *
-     * 新版格式先完整验证全部块（丢弃明文、不打开输出），通过后再重新打开输入并逐块验证写入。
-     * 旧版格式在验证成功后才打开输出；受整段 GCM 提供者限制，旧文件最大 64 MiB。
+     * 先完整验证全部块（丢弃明文、不打开输出），通过后再重新打开输入并逐块验证写入。
      *
      * @param openInput 每次调用都返回一份从头开始的输入流；最坏调用两次。
      * @param openOutput 仅在认证通过后调用，返回最终输出流。
@@ -98,22 +94,15 @@ object FileCipher {
 
         openInput().use { input ->
             val magic = readMagic(input)
-            when (String(magic, Charsets.US_ASCII)) {
-                CryptoSpec.FILE_MAGIC_V2 -> {
-                    val header = readV2Header(input, magic)
-                    val key = KeyDerivation.deriveAesKey(password, header.copyOfRange(MAGIC_BYTES, MAGIC_BYTES + SALT_BYTES))
-                    // 第一遍：只认证，不产生任何输出。
-                    processV2(input, header, key, null, maxPlaintextBytes)
-                    verifiedV2Header = header
-                    verifiedV2Key = key
-                }
-                CryptoSpec.FILE_MAGIC_V1 -> {
-                    val salt = ByteArray(SALT_BYTES).also { readExactly(input, it, ERRTXT_INVALID_FILE) }
-                    val iv = ByteArray(IV_BYTES).also { readExactly(input, it, ERRTXT_INVALID_FILE) }
-                    decryptLegacy(input, salt, iv, password, openOutput, maxPlaintextBytes)
-                }
-                else -> throw IllegalArgumentException("不是本工具加密的文件")
+            if (String(magic, Charsets.US_ASCII) != CryptoSpec.FILE_MAGIC) {
+                throw IllegalArgumentException("不是本工具加密的文件")
             }
+            val header = readV2Header(input, magic)
+            val key = KeyDerivation.deriveAesKey(password, header.copyOfRange(MAGIC_BYTES, MAGIC_BYTES + SALT_BYTES))
+            // 第一遍：只认证，不产生任何输出。
+            processV2(input, header, key, null, maxPlaintextBytes)
+            verifiedV2Header = header
+            verifiedV2Key = key
         }
 
         val header = verifiedV2Header ?: return
@@ -122,7 +111,7 @@ object FileCipher {
         // 第二遍：先确认输入还是同一份已认证的文件，再打开输出逐块验证写入。
         openInput().use { input ->
             val magic = readMagic(input)
-            if (String(magic, Charsets.US_ASCII) != CryptoSpec.FILE_MAGIC_V2) {
+            if (String(magic, Charsets.US_ASCII) != CryptoSpec.FILE_MAGIC) {
                 throw IllegalArgumentException("文件在解密期间发生改变")
             }
             val headerAgain = readV2Header(input, magic)
@@ -262,50 +251,6 @@ object FileCipher {
         }
     }
 
-    private fun decryptLegacy(
-        input: InputStream,
-        salt: ByteArray,
-        iv: ByteArray,
-        password: String,
-        openOutput: () -> OutputStream,
-        maxPlaintextBytes: Long?
-    ) {
-        val maxRemaining = LEGACY_MAX_BYTES - (MAGIC_BYTES + SALT_BYTES + IV_BYTES)
-        val encrypted = readRemainingBounded(input, maxRemaining)
-        if (encrypted.size < TAG_BYTES) {
-            throw IllegalArgumentException("文件不完整或不是本工具加密的文件")
-        }
-        val plainLength = (encrypted.size - TAG_BYTES).toLong()
-        if (maxPlaintextBytes != null && plainLength > maxPlaintextBytes) {
-            throw IllegalArgumentException("解密后的明文超过 ${maxPlaintextBytes / 1024} KB 上限")
-        }
-
-        val key = KeyDerivation.deriveAesKey(password, salt)
-        val cipher = Cipher.getInstance(CryptoSpec.TRANSFORMATION)
-        cipher.init(
-            Cipher.DECRYPT_MODE,
-            key,
-            GCMParameterSpec(CryptoSpec.TAG_BITS, iv)
-        )
-        val plain = try {
-            cipher.doFinal(encrypted)
-        } catch (e: GeneralSecurityException) {
-            throw IllegalArgumentException(ERRTXT_WRONG_KEY_OR_TAMPERED, e)
-        }
-        try {
-            if (plain.size.toLong() != plainLength) {
-                throw IllegalArgumentException(ERRTXT_INVALID_FILE)
-            }
-            // 只有标签验证成功后才打开最终输出。
-            openOutput().use { output ->
-                output.write(plain)
-                output.flush()
-            }
-        } finally {
-            plain.fill(0)
-        }
-    }
-
     private fun readMagic(input: InputStream): ByteArray {
         val magic = ByteArray(MAGIC_BYTES)
         if (readAtMost(input, magic, 0, MAGIC_BYTES) != MAGIC_BYTES) {
@@ -324,12 +269,6 @@ object FileCipher {
         return header
     }
 
-    private fun readExactly(input: InputStream, target: ByteArray, errorMessage: String) {
-        if (readAtMost(input, target, 0, target.size) != target.size) {
-            throw IllegalArgumentException(errorMessage)
-        }
-    }
-
     /** 读到 EOF 或读满 len；处理偶尔返回 0 的 InputStream 实现。 */
     private fun readAtMost(input: InputStream, target: ByteArray, offset: Int, len: Int): Int {
         var pos = offset
@@ -346,28 +285,6 @@ object FileCipher {
             }
         }
         return pos - offset
-    }
-
-    private fun readRemainingBounded(input: InputStream, maxBytes: Long): ByteArray {
-        val chunks = ArrayList<ByteArray>()
-        var total = 0L
-        while (true) {
-            val buffer = ByteArray(CHUNK_BYTES)
-            val read = readAtMost(input, buffer, 0, buffer.size)
-            if (read == 0) break
-            if (total + read > maxBytes) {
-                throw IllegalArgumentException("旧版加密文件超过 ${LEGACY_MAX_BYTES / (1024 * 1024)} MB 上限，无法在当前版本安全解密")
-            }
-            total += read
-            chunks.add(if (read == buffer.size) buffer else buffer.copyOf(read))
-        }
-        val result = ByteArray(total.toInt())
-        var offset = 0
-        for (chunk in chunks) {
-            chunk.copyInto(result, offset)
-            offset += chunk.size
-        }
-        return result
     }
 
     private fun nonceFor(baseNonce: ByteArray, index: Long): ByteArray {

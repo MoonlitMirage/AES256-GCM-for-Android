@@ -21,8 +21,7 @@ A small AES-256-GCM encryption tool for Android. Works with both text and files.
 - One-tap copy, paste, clear; leading/trailing whitespace and newlines in plaintext are preserved
 
 **File mode**
-- New `CYG2` files use 64 KiB authenticated chunks: streaming, bounded memory, responsive UI
-- Legacy `CYPT` files remain decryptable (read-only compatibility, 64 MiB total file limit)
+- Only current `CYG2` files are supported: 64 KiB authenticated chunks, streaming, bounded memory, responsive UI; legacy or unknown formats are rejected outright
 - Export as `.bin` (ciphertext) or `.txt` (plaintext); text files over 1 MiB are not loaded into the editor
 - The source file cannot also be selected as the save destination; direction, modes, selected files and result names survive configuration changes
 
@@ -30,9 +29,9 @@ A small AES-256-GCM encryption tool for Android. Works with both text and files.
 
 - **Key derivation**: PBKDF2-HMAC-SHA256, 600,000 iterations, random 16-byte salt
 - **Text mode**: AES-256-GCM, 128-bit tag, random 12-byte IV, one authenticated message
-- **File mode v2**: AES-256-GCM in chunks of at most 64 KiB; a unique nonce per chunk is derived from a random baseNonce and the chunk index; AAD binds the full header, chunk index and final-chunk flag
+- **File mode**: AES-256-GCM in chunks of at most 64 KiB; a unique nonce per chunk is derived from a random baseNonce and the chunk index; AAD binds the full header, chunk index and final-chunk flag
 - **Integrity**: wrong password, tampering, truncation, reordering, replacement or deletion of chunks fails explicitly; plaintext is not written before authentication succeeds
-- **Compatibility**: existing text ciphertext and legacy `CYPT` files remain decryptable; new files never use the legacy format
+- **Current formats only**: text uses the Base64 format in §1; files accept `CYG2` only. Legacy or unknown headers are rejected before any output, with no legacy decryption branch
 
 ## Ciphertext Format
 
@@ -42,13 +41,13 @@ A small AES-256-GCM encryption tool for Android. Works with both text and files.
 [Salt 16B][IV 12B][ciphertext + GCM tag 16B]
 ```
 
-**File mode (new `CYG2`)**
+**File mode (`CYG2`, the only supported format)**
 
 ```
 [Magic "CYG2" 4B][Salt 16B][BaseNonce 12B][repeated (ciphertext + GCM tag 16B)]...
 ```
 
-See [FORMAT.md](FORMAT.md) for the complete chunk/AAD rules, legacy format and known-answer vectors.
+See [FORMAT.md](FORMAT.md) for the complete chunk/AAD rules and known-answer vectors.
 
 ## Security Notes
 
@@ -74,7 +73,7 @@ app/src/main/java/io/github/moonlitmirage/aes256/
 └── crypto/
     ├── CryptoSpec.kt        Shared parameters + PBKDF2 (clears temporary copies)
     ├── AesGcmCipher.kt      Text encryption
-    ├── FileCipher.kt        CYG2 chunked streaming encryption / legacy CYPT read-only
+    ├── FileCipher.kt        CYG2-only chunked streaming encryption
     └── Base64Util.kt        Strict RFC 4648 Base64 implementation
 ```
 
@@ -86,7 +85,7 @@ cd AES256-GCM-for-Android
 ./gradlew assembleDebug
 ```
 
-Or just open it in Android Studio and hit Run. Pure-JVM unit tests cover Base64, text encryption, file chunking/tampering/truncation/limits, legacy compatibility and known-answer vectors (19 tests).
+Or just open it in Android Studio and hit Run. Pure-JVM unit tests cover Base64, text encryption, file chunking/tampering/truncation/limits, legacy-format rejection and known-answer vectors (19 tests).
 
 ## Notes
 
