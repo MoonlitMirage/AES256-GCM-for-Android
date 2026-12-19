@@ -13,12 +13,12 @@ class AesGcmCipherTest {
 
     @Test
     fun encryptDecrypt_roundTrip_withChineseAndEmoji() {
-        val key = "测试密钥-123456"
+        val password = "测试口令-123456"
         val plain = "Hello 世界，AES-256-GCM! 🚀 中文内容 ✅"
-        val cipher = AesGcmCipher.encrypt(plain, key)
+        val cipher = AesGcmCipher.encrypt(plain, password)
 
         assertNotEquals("密文不应与明文相同", plain, cipher)
-        assertEquals("解密结果应还原明文", plain, AesGcmCipher.decrypt(cipher, key))
+        assertEquals("解密结果应还原明文", plain, AesGcmCipher.decrypt(cipher, password))
     }
 
     @Test

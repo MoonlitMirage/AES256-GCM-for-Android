@@ -1,9 +1,9 @@
 <resources>
     <string name="app_name">AES-256-GCM</string>
 
-    <!-- 密钥 -->
-    <string name="key_label">密钥</string>
-    <string name="key_helper">加密和解密使用同一密钥；请务必牢记，丢失后无法恢复</string>
+    <!-- 口令（实际 AES 密钥由 口令 + 随机盐 经 PBKDF2 派生） -->
+    <string name="key_label">口令</string>
+    <string name="key_helper">加密和解密使用同一口令；口令经随机盐迭代派生实际密钥，丢失后无法恢复</string>
     <string name="auto_password_ready">已生成随机后缀，请单独发送完整口令</string>
     <string name="btn_copy_password">复制口令</string>
     <string name="msg_password_copied">口令已复制到剪贴板；随机后缀口令请通过另一渠道单独发送</string>
@@ -58,7 +58,7 @@
     <string name="decrypt_text_file_name">解密_文本.txt</string>
 
     <!-- 提示消息 -->
-    <string name="msg_need_key">请先输入密钥</string>
+    <string name="msg_need_key">请先输入口令</string>
     <string name="msg_need_content">请先输入要加密的明文</string>
     <string name="msg_need_cipher">请先输入密文，或切换到 BIN 文件</string>
     <string name="msg_need_plain_file">请先选择要加密的 TXT 文件</string>
@@ -73,7 +73,7 @@
     <string name="msg_no_plain">明文框还是空的</string>
     <string name="msg_no_cipher">密文框还是空的</string>
     <string name="msg_encrypt_fail">加密失败，请重试</string>
-    <string name="msg_decrypt_fail">解密失败，请检查密文和密钥</string>
+    <string name="msg_decrypt_fail">解密失败，请检查密文和口令</string>
     <string name="msg_file_too_large">文件过大（%1$d KB），文本模式单次上限为 %2$d KB</string>
     <string name="msg_file_encrypted_saved">加密完成，已转入解密模式：%1$s</string>
     <string name="msg_file_decrypted_saved">解密完成，已转入加密模式：%1$s</string>

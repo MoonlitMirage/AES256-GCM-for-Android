@@ -33,7 +33,7 @@
         android:paddingEnd="16dp"
         android:paddingBottom="12dp">
 
-        <!-- 密钥 -->
+        <!-- 口令：PBKDF2 的实际输入，不是派生后的 AES 密钥 -->
         <com.google.android.material.card.MaterialCardView
             android:id="@+id/keyCard"
             android:layout_width="match_parent"

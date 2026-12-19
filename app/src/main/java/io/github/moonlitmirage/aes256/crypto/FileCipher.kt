@@ -31,7 +31,7 @@ object FileCipher {
     private const val MAX_CHUNKS = CryptoSpec.MAX_FILE_CHUNKS
 
     private const val ERRTXT_INVALID_FILE = "不是本工具加密的文件或文件不完整"
-    private const val ERRTXT_WRONG_KEY_OR_TAMPERED = "解密失败：密钥错误、文件已损坏或被篡改"
+    private const val ERRTXT_WRONG_KEY_OR_TAMPERED = "解密失败：口令错误、文件已损坏或被篡改"
 
     private val secureRandom = SecureRandom()
 
