@@ -259,7 +259,7 @@ class MainActivity : AppCompatActivity() {
             }
         }
 
-        // 底部：切换“输出到”载体。加密时是密文侧，解密时是明文侧。
+        // 底部：切换“输出为”载体。加密时是密文侧，解密时是明文侧。
         binding.destinationModeGroup.addOnButtonCheckedListener { _, checkedId, isChecked ->
             if (!isChecked || updatingUi || processing) return@addOnButtonCheckedListener
             val useFile = checkedId == R.id.btnDestFile
@@ -576,7 +576,7 @@ class MainActivity : AppCompatActivity() {
                 }
 
                 plainFile && !cipherFile -> {
-                    val input = plainSourceUri ?: throw IOException("未选择明文文件")
+                    val input = plainSourceUri ?: throw IOException("请选择要加密的明文文件")
                     val text = withContext(Dispatchers.IO) {
                         openRequiredInput(input).use { readUtf8Limited(it, maxTextBytes) }
                     }
@@ -585,7 +585,7 @@ class MainActivity : AppCompatActivity() {
                 }
 
                 !plainFile && cipherFile -> {
-                    val output = outputUri ?: throw IOException("未选择保存位置")
+                    val output = outputUri ?: throw IOException("请选择保存位置")
                     val name = withContext(Dispatchers.IO) {
                         val out = contentResolver.openOutputStream(output) ?: throw IOException("无法保存文件")
                         out.use {
@@ -601,8 +601,8 @@ class MainActivity : AppCompatActivity() {
                 }
 
                 else -> {
-                    val input = plainSourceUri ?: throw IOException("未选择明文文件")
-                    val output = outputUri ?: throw IOException("未选择保存位置")
+                    val input = plainSourceUri ?: throw IOException("请选择要加密的明文文件")
+                    val output = outputUri ?: throw IOException("请选择保存位置")
                     val name = withContext(Dispatchers.IO) {
                         openRequiredInput(input).use { ins ->
                             val out = contentResolver.openOutputStream(output) ?: throw IOException("无法保存文件")
@@ -622,7 +622,7 @@ class MainActivity : AppCompatActivity() {
             }
 
             !cipherFile && plainFile -> {
-                val output = outputUri ?: throw IOException("未选择保存位置")
+                val output = outputUri ?: throw IOException("请选择保存位置")
                 val plain = withContext(Dispatchers.Default) { AesGcmCipher.decrypt(work.input, key) }
                 val name = withContext(Dispatchers.IO) {
                     val out = contentResolver.openOutputStream(output) ?: throw IOException("无法保存文件")
@@ -633,7 +633,7 @@ class MainActivity : AppCompatActivity() {
             }
 
             cipherFile && !plainFile -> {
-                val input = cipherSourceUri ?: throw IOException("未选择密文文件")
+                val input = cipherSourceUri ?: throw IOException("请选择要解密的密文文件")
                 val plain = withContext(Dispatchers.IO) {
                     val bytes = ByteArrayOutputStream()
                     FileCipher.decryptFile(
@@ -648,8 +648,8 @@ class MainActivity : AppCompatActivity() {
             }
 
             else -> {
-                val input = cipherSourceUri ?: throw IOException("未选择密文文件")
-                val output = outputUri ?: throw IOException("未选择保存位置")
+                val input = cipherSourceUri ?: throw IOException("请选择要解密的密文文件")
+                val output = outputUri ?: throw IOException("请选择保存位置")
                 val name = withContext(Dispatchers.IO) {
                     FileCipher.decryptFile(
                         openInput = { openRequiredInput(input) },

@@ -29,8 +29,7 @@ class SettingsActivity : AppCompatActivity() {
         binding.toolbar.setNavigationOnClickListener { finish() }
 
         val settings = AppSettings(this)
-        binding.swAutoRandomSuffix.text =
-            getString(R.string.settings_auto_suffix_switch, AutoPassword.SUFFIX_BITS)
+        binding.swAutoRandomSuffix.text = getString(R.string.settings_auto_suffix_switch)
         binding.tvAutoSuffixHint.text =
             getString(R.string.settings_auto_suffix_hint, AutoPassword.SUFFIX_BITS)
         binding.swAutoRandomSuffix.isChecked = settings.autoRandomSuffix

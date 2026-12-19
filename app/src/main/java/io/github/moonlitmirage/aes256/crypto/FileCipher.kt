@@ -30,8 +30,8 @@ object FileCipher {
     private const val CHUNK_BYTES = CryptoSpec.FILE_CHUNK_BYTES
     private const val MAX_CHUNKS = CryptoSpec.MAX_FILE_CHUNKS
 
-    private const val ERRTXT_INVALID_FILE = "不是本工具加密的文件或文件不完整"
-    private const val ERRTXT_WRONG_KEY_OR_TAMPERED = "解密失败：口令错误、文件已损坏或被篡改"
+    private const val ERRTXT_INVALID_FILE = "不是本工具加密的文件，或文件不完整"
+    private const val ERRTXT_WRONG_KEY_OR_TAMPERED = "解密失败：口令错误，或文件已损坏、被篡改"
 
     private val secureRandom = SecureRandom()
 
@@ -60,12 +60,12 @@ object FileCipher {
         var index = 0L
         while (true) {
             if (index >= MAX_CHUNKS) {
-                throw IllegalArgumentException("文件过大，超出当前格式支持的分块数量")
+                throw IllegalArgumentException("文件过大，超过当前格式支持的范围")
             }
             writeChunk(output, key, baseNonce, header, index, buffer, chunk.length, chunk.isFinal)
             index++
             if (chunk.isFinal) break
-            chunk = reader.next() ?: throw IOException("读取输入流失败")
+            chunk = reader.next() ?: throw IOException("读取文件失败")
         }
         output.flush()
     }
@@ -204,9 +204,9 @@ object FileCipher {
 
         while (true) {
             val chunk = reader.next()
-                ?: throw IllegalArgumentException("文件不完整：缺少最终认证块")
+                ?: throw IllegalArgumentException("文件不完整，缺少最后一块")
             if (index >= MAX_CHUNKS) {
-                throw IllegalArgumentException("密文分块数量超出格式上限")
+                throw IllegalArgumentException("文件块数超过格式上限")
             }
             val cipherLength = chunk.length
             if (cipherLength < TAG_BYTES) {

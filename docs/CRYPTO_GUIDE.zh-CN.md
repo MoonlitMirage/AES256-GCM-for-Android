@@ -180,8 +180,8 @@ tag_i   = GCM_Tag(key, nonce_i, 第i块明文, AAD)
 
 这样不依赖某家 Android 加密提供者“是否会在失败前偷偷吐出部分明文”。另外：
 
-- 输出到文本框时，明文有 1 MiB 上限，超过就在写出前失败；
-- 输出到 `.txt` 文件时按块流式写入，不把整份文件读进内存。
+- 输出为文本时，明文有 1 MiB 上限，超过就在写出前失败；
+- 输出为 `.txt` 文件时按块流式写入，不把整份文件读进内存。
 - 解密只认 `CYG2`。旧 `CYPT` 或任何其它头，在读取正文、派生密钥、打开输出之前就被拒绝。
 
 对应代码：[FileCipher.kt](../app/src/main/java/io/github/moonlitmirage/aes256/crypto/FileCipher.kt) 与 [FORMAT.md](../FORMAT.md)。

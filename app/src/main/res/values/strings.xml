@@ -1,12 +1,12 @@
 <resources>
     <string name="app_name">AES-256-GCM</string>
 
-    <!-- 口令（实际 AES 密钥由 口令 + 随机盐 经 PBKDF2 派生） -->
+    <!-- 口令 -->
     <string name="key_label">口令</string>
-    <string name="key_helper">加密和解密使用同一口令；口令经随机盐迭代派生实际密钥，丢失后无法恢复</string>
-    <string name="auto_password_ready">已生成随机后缀，请单独发送完整口令</string>
+    <string name="key_helper">请牢记口令；加密和解密需使用完全相同的口令，丢失后无法恢复</string>
+    <string name="auto_password_ready">已生成随机后缀，请将完整口令单独发送</string>
     <string name="btn_copy_password">复制口令</string>
-    <string name="msg_password_copied">口令已复制到剪贴板；随机后缀口令请通过另一渠道单独发送</string>
+    <string name="msg_password_copied">口令已复制</string>
 
     <!-- 操作方向 -->
     <string name="btn_mode_encrypt">加密模式</string>
@@ -32,7 +32,7 @@
     <string name="file_plain_source_hint">从设备中选择要加密的明文文件</string>
     <string name="file_cipher_none">尚未选择 BIN 文件</string>
     <string name="file_cipher_source_hint">从设备中选择要解密的密文文件</string>
-    <string name="output_to">输出到</string>
+    <string name="output_to">输出为</string>
 
     <!-- 文本框操作 -->
     <string name="btn_copy">复制</string>
@@ -41,48 +41,48 @@
 
     <!-- 主操作按钮：直接说明动作与结果去向 -->
     <string name="btn_encrypt_text_to_text">加密并复制</string>
-    <string name="btn_encrypt_text_to_file">加密并保存 .bin</string>
-    <string name="btn_encrypt_file_to_text">加密到文本框</string>
+    <string name="btn_encrypt_file_to_text">加密并显示</string>
+    <string name="btn_encrypt_text_to_file">加密并保存为 .bin</string>
     <string name="btn_encrypt_files">加密文件</string>
-    <string name="btn_decrypt_text_to_text">解密到文本框</string>
-    <string name="btn_decrypt_file_to_text">解密到文本框</string>
-    <string name="btn_decrypt_text_to_file">解密并保存 .txt</string>
+    <string name="btn_decrypt_text_to_text">解密并显示</string>
+    <string name="btn_decrypt_file_to_text">解密并显示</string>
+    <string name="btn_decrypt_text_to_file">解密并保存为 .txt</string>
     <string name="btn_decrypt_files">解密文件</string>
     <string name="btn_encrypting">正在加密…</string>
     <string name="btn_decrypting">正在解密…</string>
 
     <!-- 建议的输出文件名 -->
-    <string name="encrypt_file_name">加密_%1$s.bin</string>
-    <string name="decrypt_file_name">解密_%1$s.txt</string>
-    <string name="encrypt_text_file_name">加密_文本.bin</string>
-    <string name="decrypt_text_file_name">解密_文本.txt</string>
+    <string name="encrypt_file_name">%1$s_加密.bin</string>
+    <string name="decrypt_file_name">%1$s_解密.txt</string>
+    <string name="encrypt_text_file_name">文本_加密.bin</string>
+    <string name="decrypt_text_file_name">文本_解密.txt</string>
 
     <!-- 提示消息 -->
     <string name="msg_need_key">请先输入口令</string>
-    <string name="msg_need_content">请先输入要加密的明文</string>
-    <string name="msg_need_cipher">请先输入密文，或切换到 BIN 文件</string>
+    <string name="msg_need_content">请输入要加密的明文</string>
+    <string name="msg_need_cipher">请输入要解密的密文，或选择 BIN 文件</string>
     <string name="msg_need_plain_file">请先选择要加密的 TXT 文件</string>
     <string name="msg_need_cipher_file">请先选择要解密的 BIN 文件</string>
     <string name="msg_plain_file_selected">已选择明文文件，点击加密</string>
     <string name="msg_cipher_file_selected">已选择密文文件，点击解密</string>
-    <string name="msg_encrypted_copied">加密成功，密文已复制并转入解密模式</string>
-    <string name="msg_decrypted">解密成功，明文已转入加密模式</string>
+    <string name="msg_encrypted_copied">加密完成，密文已复制</string>
+    <string name="msg_decrypted">解密完成，明文已显示</string>
     <string name="msg_copied">已复制到剪贴板</string>
     <string name="msg_clipboard_empty">剪贴板中没有内容</string>
     <string name="msg_pasted">已从剪贴板粘贴</string>
-    <string name="msg_no_plain">明文框还是空的</string>
-    <string name="msg_no_cipher">密文框还是空的</string>
+    <string name="msg_no_plain">明文内容不能为空</string>
+    <string name="msg_no_cipher">密文内容不能为空</string>
     <string name="msg_encrypt_fail">加密失败，请重试</string>
     <string name="msg_decrypt_fail">解密失败，请检查密文和口令</string>
-    <string name="msg_file_too_large">文件过大（%1$d KB），文本模式单次上限为 %2$d KB</string>
-    <string name="msg_file_encrypted_saved">加密完成，已转入解密模式：%1$s</string>
-    <string name="msg_file_decrypted_saved">解密完成，已转入加密模式：%1$s</string>
-    <string name="msg_output_same_as_input">不能覆盖正在读取的源文件，请另选保存位置</string>
+    <string name="msg_file_too_large">文件超过 %2$d KB 上限（当前 %1$d KB），请改用文件模式</string>
+    <string name="msg_file_encrypted_saved">文件已加密并保存：%1$s</string>
+    <string name="msg_file_decrypted_saved">文件已解密并保存：%1$s</string>
+    <string name="msg_output_same_as_input">输出文件不能与源文件相同，请重新选择</string>
 
     <!-- 安全设置 -->
     <string name="settings">安全设置</string>
-    <string name="settings_section_password">随机增强口令</string>
-    <string name="settings_auto_suffix_switch">每次加密自动追加 %1$d 位随机后缀</string>
-    <string name="settings_auto_suffix_hint">· 加密时会生成 %1$d 位密码学随机后缀，并与你输入的口令拼成完整口令；口令框会自动显示完整内容，可点“复制口令”复制。\n\n· 请把完整口令通过另一渠道单独发给接收方，不要和密文放在同一条消息里。\n\n· 随机后缀只存在于本次运行内存中，不写入磁盘、不绑定设备；退出 App 或回到后台后再加密，会把当前口令框内容整体当作原始口令。\n\n· 解密时不会追加任何后缀，始终原样使用口令框里的完整口令。\n\n· 关闭后恢复为直接使用当前口令加密，不生成后缀。</string>
+    <string name="settings_section_password">口令保护</string>
+    <string name="settings_auto_suffix_switch">每次加密自动添加随机后缀</string>
+    <string name="settings_auto_suffix_hint">开启后，每次加密都会为口令追加 %1$d 位随机后缀，并在口令框中显示完整口令。请将完整口令与密文分开，通过其他渠道发送给对方。\n\n随机后缀只在本次使用期间保留，不会保存到应用设置或文件中。退出应用或切到后台后，输入框里的内容会作为新的原始口令。\n\n解密时不会追加后缀，请输入收到的完整口令。关闭此功能后，将直接使用输入框中的当前口令加密。</string>
 
 </resources>

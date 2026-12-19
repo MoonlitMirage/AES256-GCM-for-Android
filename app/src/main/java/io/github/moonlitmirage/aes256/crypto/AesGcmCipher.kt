@@ -36,10 +36,10 @@ object AesGcmCipher {
         val data = try {
             Base64Util.decode(cipherText)
         } catch (e: IllegalArgumentException) {
-            throw IllegalArgumentException("无效的密文格式")
+            throw IllegalArgumentException("密文格式不正确")
         }
         if (data.size < CryptoSpec.SALT_BYTES + CryptoSpec.IV_BYTES + 1) {
-            throw IllegalArgumentException("无效的密文格式")
+            throw IllegalArgumentException("密文格式不正确")
         }
         val salt = data.copyOfRange(0, CryptoSpec.SALT_BYTES)
         val iv = data.copyOfRange(CryptoSpec.SALT_BYTES, CryptoSpec.SALT_BYTES + CryptoSpec.IV_BYTES)
