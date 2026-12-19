@@ -246,6 +246,30 @@ tag_i   = GCM_Tag(key, nonce_i, 第i块明文, AAD)
 
 **结论：** 对“本地加密、通过任意聊天渠道传密文”的自用工具，PBKDF2-HMAC-SHA256(600k) + AES-256-GCM + 每消息/每文件新随机盐 + 文件分块认证，是一套现代、稳妥的方案。称它为“安全天花板”不够严谨，但说它在**高熵口令 + 设备可信**的前提下非常安全是合理的；真正需要你认真对待的是口令质量和设备环境。
 
+### 6.4 它抗量子计算吗？“物理极限”又该怎么理解？
+
+**先分清两类密码：**
+
+- RSA、ECC、Diffie–Hellman 这类公钥算法依赖大整数分解/离散对数，Shor 算法在足够大的容错量子计算机上可以把它们多项式时间破解；
+- AES 是对称分组密码，目前没有发现类似 Shor 的高效量子捷径。通用量子搜索 Grover 只能把 256 位暴力搜索从约 `2^256` 次降到约 `2^128` 次量子操作，仍有约 128 位安全余量。[NIST PQC FAQ](https://csrc.nist.gov/projects/post-quantum-cryptography/faqs) 还指出 Grover 很难保持满额并行加速，并明确把 **“AES-256-GCM + 随机 IV”** 列为可建议的认证加密选项；其 [2026 年过渡报告 NIST IR 8547](https://nvlpubs.nist.gov/nistpubs/ir/2026/NIST.IR.8547.pdf) 也把 AES-256 用作最高一档的对称安全基准。因此说本工具在**现实威胁模型下抗量子**是合理的。
+
+**但“抗量子”不是绝对数学证明，也有研究边界：** 标准 GCM 的 128 位标签、GHASH 结构以及“如果攻击者可以对加解密做量子叠加查询”的超强模型下是否需要专门变体，仍在密码学界讨论（例如 [Fischlin 与 Schmalz, ToSC 2026](https://tosc.iacr.org/index.php/ToSC/en/article/view/13011)）。这类超强模型需要攻击者能直接操纵设备上的量子加解密预言机，不属于“截获密文后离线猜密钥”的常见场景。对本工具的现实定位，更准确的词是 **“practically post-quantum / 实用抗量子”**，而不是“数学上绝对不可能”。
+
+**再说“物理限制”：**
+
+- 如果用经典计算暴力试 256 位密钥，组合数是 `2^256 ≈ 1.16 × 10^77`。按 Landauer 原理，300 K 下不可逆擦除一比特的理论最低散热约 `kT ln 2 ≈ 2.9 × 10^-21 J`，即使只按一比特一次算也是约 `3 × 10^56 J` 的量级；现实中每个候选还包含大量逻辑门、存储、通信和纠错开销，工程上不可行。
+- 但严格说，这**不等于“宇宙里物理上不存在这么多能量”**：可观测宇宙的质能估算约 `10^69 J` 量级，比上述最理想下界还大十多个数量级；而且 Landauer 界针对不可逆擦除，可逆计算在理论上可绕过它（实际工程遥不可及）。所以“需要宇宙都没有的能量、所以物理上不存在”这个表述不严谨。
+- 更严谨的说法是：**在现实可行的经典或量子资源下，暴力破解 AES-256 在能量、时间与器件规模上都不现实；目前也没有已知的高效量子算法。** 这是密码分析、物理工程与经验证据的综合结论，不是物理定律写死的“永不可能”。
+- 还要注意：AES-256-GCM 中密钥 256 位，但认证标签是 128 位，认证安全与密钥搜索是两个指标；本项目每次加密都用新随机盐派生新密钥，并确保 Nonce 唯一、标签 16B，这仍然是工程上非常稳的组合。
+
+### 6.5 黎曼猜想、ABC 猜想被 AI 证明，会不会影响 AES？
+
+截至 2026 年 12 月的公开信息：Alpöge 与 Claude 的黎曼猜想证明已获 [Lean FRO 与 Mathlib 社区的正式验证声明](https://leanprover-community.github.io/blog/posts/riemann-hypothesis/)（约 1700 万行代码，独立 checker 检查了导出的证明）；OpenAI 的广义黎曼猜想形式证明也有 [Waterloo 的独立回放](https://www.math.uwaterloo.ca/~mrubinst/openai_erh/)；MIT 的 Andrew Sutherland 公布了 [ABC 猜想形式证明的检查结果](https://math.mit.edu/~drew/abc/)。[Science](https://www.science.org/content/article/inside-global-effort-make-sense-ai-s-massive-riemann-proof) 也报道了数学界正在努力理解、精简这份超长证明。**这不是“AI 已经攻破 AES”的新闻。**
+
+- Lean 检查通过，说明形式陈述在 Lean 的标准公理体系下由证明导出；检查者本身也提醒：**形式陈述是否准确表达了口头猜想、以及人类是否能理解新思想，是另一个问题**。
+- 黎曼猜想和 ABC 猜想研究的是 ζ 函数零点/丢番图方程结构；AES 的安全性基于分组密码的伪随机性、有限域运算与经年累月的密码分析，**没有已知定理把这两者连接起来**。arXiv 上的数学大突破不会直接给 AES 一个更快的密钥搜索或更短的 GHASH 伪造方法。
+- 当然，数学工具长期可能影响密码分析；如果未来真的出现对 AES 的新攻击，那会是独立的安全公告，而不是黎曼/ABC 证明的逻辑后果。对当前工具来说，仍需按“真实攻击面”防：**弱口令、终端被控、旁路、实现 bug**，而不是担心量子比特或数学证明把它瞬间清零。
+
 ---
 
 ## 7. 用项目里的一组真实测试向量对照看
@@ -296,5 +320,6 @@ AAECAwQFBgcICQoLDA0ODxAREhMUFRYXGBkaG1OL9saAiYmqRr4mLFsfRqtNStZftve7h3zwUpD17ozJ
 3. **文本模式**：一次 GCM 处理整条消息，拼接 `盐 + IV + 密文 + 标签` 后整体 Base64；Base64 只是运输编码。
 4. **文件模式**：同样底层算法，但文件 = `CYG2` 头 + 多个 ≤64 KiB 分块；每块独立 Nonce 与标签，AAD 绑定头、块序号和 final 标志；解密先全量认证、再打开输出逐块验证写入。
 5. **安全公式**：真正安全性 ≈ 强密码学原语 + 高熵口令 + 正确实现（随机数/唯一 nonce/不输出未认证明文）+ 可信终端。算法很强，但它不解决弱口令、被攻陷的设备、剪贴板/输入法泄露、发送者身份和重放。
+6. **抗量子与物理极限**：AES-256-GCM 在当前现实威胁模型下实用抗量子（Grover 后仍有约 128 位余量），但不存在“物理学证明永不可破”的绝对保证；AI 证明黎曼/ABC 猜想不是 AES 被破解，也不改变本工具当前的安全边界。
 
 > 对应源码：[CryptoSpec.kt](../app/src/main/java/io/github/moonlitmirage/aes256/crypto/CryptoSpec.kt) · [AesGcmCipher.kt](../app/src/main/java/io/github/moonlitmirage/aes256/crypto/AesGcmCipher.kt) · [FileCipher.kt](../app/src/main/java/io/github/moonlitmirage/aes256/crypto/FileCipher.kt) · [Base64Util.kt](../app/src/main/java/io/github/moonlitmirage/aes256/crypto/Base64Util.kt) · [FORMAT.md](../FORMAT.md)
