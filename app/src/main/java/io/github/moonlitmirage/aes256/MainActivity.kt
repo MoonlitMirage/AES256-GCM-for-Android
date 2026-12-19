@@ -10,6 +10,7 @@ import android.os.Bundle
 import android.os.Handler
 import android.os.Looper
 import android.provider.OpenableColumns
+import android.text.method.PasswordTransformationMethod
 import android.view.View
 import android.view.ViewGroup
 import android.view.WindowManager
@@ -24,6 +25,8 @@ import androidx.core.widget.doAfterTextChanged
 import androidx.lifecycle.lifecycleScope
 import com.google.android.material.snackbar.Snackbar
 import io.github.moonlitmirage.aes256.crypto.AesGcmCipher
+import io.github.moonlitmirage.aes256.crypto.AutoPassword
+import io.github.moonlitmirage.aes256.crypto.AutoPasswordState
 import io.github.moonlitmirage.aes256.crypto.FileCipher
 import io.github.moonlitmirage.aes256.databinding.ActivityMainBinding
 import kotlinx.coroutines.CancellationException
@@ -79,6 +82,11 @@ class MainActivity : AppCompatActivity() {
     private var updatingUi = false
     private var imeVisible = false
     private var lastFocusedField: EditField? = null
+
+    /** 仅内存：上次自动合成的完整口令；绝不写入磁盘或 savedInstanceState。 */
+    private var autoPasswordState: AutoPasswordState? = null
+    private var writingGeneratedPassword = false
+    private var internalTransitionPending = false
 
     /** 文件来源：加密时读取明文 TXT，解密时读取密文 BIN。 */
     private var plainSourceUri: Uri? = null
@@ -137,12 +145,39 @@ class MainActivity : AppCompatActivity() {
         setContentView(binding.root)
         applyRootInsets()
         restoreState(savedInstanceState)
+        setupToolbar()
         setupListeners()
         refreshUi()
     }
 
+    private fun setupToolbar() {
+        binding.toolbar.inflateMenu(R.menu.menu_main)
+        binding.toolbar.setOnMenuItemClickListener { item ->
+            when (item.itemId) {
+                R.id.action_settings -> {
+                    if (!processing) {
+                        internalTransitionPending = true
+                        startActivity(Intent(this, SettingsActivity::class.java))
+                    }
+                    true
+                }
+                else -> false
+            }
+        }
+    }
+
+    override fun onResume() {
+        super.onResume()
+        internalTransitionPending = false
+        if (!::binding.isInitialized) return
+        if (!autoRandomSuffixEnabled()) autoPasswordState = null
+        refreshAutoPasswordUi()
+        applyProcessingState()
+    }
+
     private fun setupListeners() {
         binding.btnAction.setOnClickListener { onActionClick() }
+        binding.btnCopyPassword.setOnClickListener { copyGeneratedPassword() }
         binding.btnPickFile.setOnClickListener { pickSourceForCurrentOperation() }
         binding.btnCopyInput.setOnClickListener { copyInput() }
         binding.btnPasteInput.setOnClickListener { pasteInput() }
@@ -178,6 +213,14 @@ class MainActivity : AppCompatActivity() {
                     work.fromResult = false
                     binding.cardTitle.setText(cardTitleRes(work))
                 }
+            }
+        }
+
+        // 用户手动改动过口令框任何字符，就清空自动合成状态；之后整段文本视为原始口令。
+        binding.keyEdit.doAfterTextChanged {
+            if (!writingGeneratedPassword && autoPasswordState != null) {
+                autoPasswordState = null
+                refreshAutoPasswordUi()
             }
         }
 
@@ -334,6 +377,8 @@ class MainActivity : AppCompatActivity() {
         binding.btnAction.setIconResource(
             if (operation == Operation.ENCRYPT) R.drawable.ic_lock else R.drawable.ic_lock_open
         )
+        binding.btnCopyPassword.isEnabled = enabled && autoPasswordState != null
+        binding.toolbar.menu.findItem(R.id.action_settings)?.isEnabled = enabled
     }
 
     private fun setGroupEnabled(group: ViewGroup, enabled: Boolean) {
@@ -394,6 +439,7 @@ class MainActivity : AppCompatActivity() {
                     } else {
                         getString(R.string.encrypt_text_file_name)
                     }
+                    internalTransitionPending = true
                     binOutputLauncher.launch(suggested)
                 } else {
                     startOperation(Operation.ENCRYPT, key, null)
@@ -422,6 +468,7 @@ class MainActivity : AppCompatActivity() {
                     } else {
                         getString(R.string.decrypt_text_file_name)
                     }
+                    internalTransitionPending = true
                     txtOutputLauncher.launch(suggested)
                 } else {
                     startOperation(Operation.DECRYPT, key, null)
@@ -447,10 +494,15 @@ class MainActivity : AppCompatActivity() {
 
     private fun startOperation(selected: Operation, key: String, outputUri: Uri?) {
         if (processing) return
+        val effectiveKey = if (selected == Operation.ENCRYPT) {
+            prepareEncryptionPassword(key)
+        } else {
+            key
+        }
         setProcessing(true)
         lifecycleScope.launch {
             try {
-                when (val result = executeOperation(selected, key, outputUri)) {
+                when (val result = executeOperation(selected, effectiveKey, outputUri)) {
                     is OperationResult.Text -> {
                         if (selected == Operation.ENCRYPT) {
                             // 密文结果直接成为解密输入，顶部模式随之切到「解密模式」。
@@ -621,6 +673,59 @@ class MainActivity : AppCompatActivity() {
         return key
     }
 
+    /**
+     * 仅在真正开始加密前调用：
+     * - 内存状态命中当前口令框完整串 -> 还原原始 base；
+     * - 否则整个当前文本都是 base（内存为空/手动编辑/退出后回来）；
+     * - 总是生成新的 256 位随机后缀，写回并明文显示，然后返回完整口令给 PBKDF2。
+     */
+    private fun prepareEncryptionPassword(rawKey: String): String {
+        if (!autoRandomSuffixEnabled()) {
+            autoPasswordState = null
+            refreshAutoPasswordUi()
+            return rawKey
+        }
+        val current = binding.keyEdit.text?.toString().orEmpty()
+        val base = AutoPassword.baseForNextEncryption(current, autoPasswordState)
+        val full = AutoPassword.compose(base, AutoPassword.generateSuffix())
+        autoPasswordState = AutoPasswordState(base, full)
+        writingGeneratedPassword = true
+        try {
+            binding.keyEdit.setText(full)
+            binding.keyEdit.setSelection(full.length)
+        } finally {
+            writingGeneratedPassword = false
+        }
+        revealGeneratedPassword()
+        refreshAutoPasswordUi()
+        return full
+    }
+
+    private fun revealGeneratedPassword() {
+        if (binding.keyEdit.transformationMethod is PasswordTransformationMethod) {
+            // Material 的 endIconView 属性是包内可见的；通过公开资源 ID 找到眼睛按钮并触发同一个切换逻辑。
+            binding.keyInputLayout.findViewById<View>(
+                com.google.android.material.R.id.text_input_end_icon
+            )?.performClick()
+        }
+    }
+
+    private fun refreshAutoPasswordUi() {
+        if (!::binding.isInitialized) return
+        val active = autoPasswordState != null
+        binding.autoPasswordRow.isVisible = active
+        binding.btnCopyPassword.isEnabled = active && !processing
+    }
+
+    private fun copyGeneratedPassword() {
+        val state = autoPasswordState ?: return
+        val current = binding.keyEdit.text?.toString().orEmpty()
+        if (current != state.full) return
+        copyToClipboard(current)
+        scheduleClipboardClear(current)
+        showMsg(R.string.msg_password_copied)
+    }
+
     private fun pickSourceForCurrentOperation() {
         pickSource(if (operation == Operation.ENCRYPT) SourceSide.PLAIN else SourceSide.CIPHER)
     }
@@ -633,6 +738,7 @@ class MainActivity : AppCompatActivity() {
             SourceSide.PLAIN -> arrayOf("text/plain")
             SourceSide.CIPHER -> arrayOf("*/*")
         }
+        internalTransitionPending = true
         sourceOpenLauncher.launch(mimeTypes)
     }
 
@@ -698,6 +804,9 @@ class MainActivity : AppCompatActivity() {
     }
 
     private fun prefs() = getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
+
+    private fun autoRandomSuffixEnabled() =
+        prefs().getBoolean(KEY_AUTO_RANDOM_SUFFIX, true)
 
     private fun plainFromTxt() = prefs().getBoolean(KEY_PLAIN_FROM_TXT, false)
 
@@ -861,13 +970,25 @@ class MainActivity : AppCompatActivity() {
     override fun onDestroy() {
         clearClipboardRunnable?.let { clipboardHandler.removeCallbacks(it) }
         clearClipboardRunnable = null
+        autoPasswordState = null
         super.onDestroy()
+    }
+
+    override fun onStop() {
+        // 真正离开 App（Home/返回/切走）会清空会话状态；App 内文件选择器/设置页过渡则保留。
+        // 旋转/进程重建时 Activity 字段本身不保留，也会按“原始口令”处理。
+        if (!isChangingConfigurations && !internalTransitionPending) {
+            autoPasswordState = null
+            if (::binding.isInitialized) refreshAutoPasswordUi()
+        }
+        super.onStop()
     }
 
     companion object {
         private const val PREFS_NAME = "settings"
         private const val KEY_PLAIN_FROM_TXT = "plain_from_txt"
         private const val KEY_CIPHER_TO_BIN = "cipher_to_bin"
+        private const val KEY_AUTO_RANDOM_SUFFIX = "auto_random_suffix"
 
         private const val CLIPBOARD_CLEAR_DELAY_MS = 60_000L
         private const val KEY_OPERATION = "ui_operation"

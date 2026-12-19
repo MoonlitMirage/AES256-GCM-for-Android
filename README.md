@@ -12,7 +12,9 @@ A small AES-256-GCM encryption tool for Android. Works with both text and files.
 - Top "Encrypt mode / Decrypt mode" tells which side the current input belongs to. **After encryption the app switches to Decrypt mode automatically** and fills the ciphertext as decrypt input (or selects the freshly written BIN in file mode); **after decryption it switches to Encrypt mode automatically** with the plaintext as encrypt input (or selects the freshly written TXT)
 - A freshly produced ciphertext is titled "Ciphertext result" while Decrypt mode is selected; a freshly produced plaintext is titled "Plaintext result" under Encrypt mode. Once edited by the user, the title changes back to "…input"
 - Each direction keeps its own draft: tap the other mode at the top to return to the original input and edit it, while ciphertext is always shown under Decrypt and plaintext under Encrypt
-- The card header switches the source carrier; the "Output to" control at the bottom switches the destination carrier (Text / TXT / BIN). The separate Settings screen and menu were removed
+- The card header switches the source carrier; the "Output to" control at the bottom switches the destination carrier (Text / TXT / BIN)
+- The gear opens a focused Security settings page: by default, **every encryption appends a 256-bit random suffix**. The complete composite password is shown right in the password field, can be copied with one tap, and must be sent to the recipient separately. Decryption always uses the full field verbatim: no appending, no parsing
+- The auto-composite state lives only in memory: manual edits, leaving the app/backgrounding or process recreation make the whole current field the new base password. Only consecutive encryptions with an untouched generated field recover the original base and mint a fresh suffix
 - One primary button whose label states what will happen (e.g. "Encrypt & copy", "Encrypt & save .bin", "Decrypt & save .txt")
 - Encryption copies the ciphertext and leaves it ready as decrypt input; decryption leaves plaintext ready as encrypt input for copying, editing, or re-encryption; file mode shows the selected source name and updates the action label accordingly
 - With the keyboard open the app enters a focused editing layout: unrelated sections collapse, leaving the active card and primary action above the IME; status/navigation/IME insets are handled
@@ -53,8 +55,9 @@ See [FORMAT.md](FORMAT.md) for the complete chunk/AAD rules and known-answer vec
 
 ## Security Notes
 
-- **Passphrase strength is the practical limit**: ciphertext can be guessed offline indefinitely; 600,000 PBKDF2 iterations do not save weak passwords or numeric PINs. Use a high-entropy passphrase or random key file.
-- The key field is never copied to the clipboard by the app. Manually copying plaintext puts it on the shared system clipboard; on API 28+ the app attempts to clear it after 60 seconds only if it still holds that exact copied plaintext.
+- **Passphrase strength is the practical limit**: ciphertext can be guessed offline indefinitely; 600,000 PBKDF2 iterations do not save weak passwords or numeric PINs. The default auto-random suffix adds 256 bits of fresh randomness per encryption; keep it enabled or use your own high-entropy passphrase.
+- The generated full password is displayed on screen and copied only by an explicit button. Copied full passwords or plaintext go to the shared system clipboard; on API 28+ the app attempts to clear them after 60 seconds only if the clipboard still holds that exact content.
+- **Send the full password separately from the ciphertext** through another trusted channel; sending both in the same readable message defeats encryption. With the toggle off, weak passwords are the main risk again.
 - The main screen uses `FLAG_SECURE` to block screenshots/recents thumbnails and the app requests no network permission.
 - The tool cannot defend a rooted/compromised device, malicious IMEs or an unlocked device controlled by someone else.
 - Lost passwords cannot be recovered: there is no backdoor and no backup.
@@ -71,9 +74,11 @@ See [FORMAT.md](FORMAT.md) for the complete chunk/AAD rules and known-answer vec
 
 ```
 app/src/main/java/io/github/moonlitmirage/aes256/
-├── MainActivity.kt          Main screen, document picker, clipboard cleanup
+├── MainActivity.kt          Main screen, document picker, auto-random suffix password, clipboard cleanup
+├── SettingsActivity.kt      Security settings (auto-random suffix toggle)
 └── crypto/
     ├── CryptoSpec.kt        Shared parameters + PBKDF2 (clears temporary copies)
+    ├── AutoPassword.kt      256-bit random suffix and composite-password state policy
     ├── AesGcmCipher.kt      Text encryption
     ├── FileCipher.kt        CYG2-only chunked streaming encryption
     └── Base64Util.kt        Strict RFC 4648 Base64 implementation
@@ -87,7 +92,7 @@ cd AES256-GCM-for-Android
 ./gradlew assembleDebug
 ```
 
-Or just open it in Android Studio and hit Run. Pure-JVM unit tests cover Base64, text encryption, file chunking/tampering/truncation/limits, legacy-format rejection and known-answer vectors (19 tests).
+Or just open it in Android Studio and hit Run. Pure-JVM unit tests cover Base64, text encryption, file chunking/tampering/truncation/limits, legacy-format rejection, the auto-random suffix password and known-answer vectors (24 tests).
 
 ## Notes
 
