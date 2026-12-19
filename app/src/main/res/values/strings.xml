@@ -4,9 +4,9 @@
     <!-- 密钥 -->
     <string name="key_label">密钥</string>
     <string name="key_helper">加密和解密使用同一密钥；请务必牢记，丢失后无法恢复</string>
-    <string name="auto_password_ready">已生成随机后缀，请通过另一渠道单独发送完整口令</string>
+    <string name="auto_password_ready">已生成随机后缀，请单独发送完整口令</string>
     <string name="btn_copy_password">复制口令</string>
-    <string name="msg_password_copied">完整口令已复制，请通过另一渠道单独发送</string>
+    <string name="msg_password_copied">口令已复制到剪贴板；随机后缀口令请通过另一渠道单独发送</string>
 
     <!-- 操作方向 -->
     <string name="btn_mode_encrypt">加密模式</string>

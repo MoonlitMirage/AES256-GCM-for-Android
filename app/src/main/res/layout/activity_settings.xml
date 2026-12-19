@@ -8,12 +8,12 @@
 
     <com.google.android.material.appbar.MaterialToolbar
         android:id="@+id/toolbar"
+        style="@style/Widget.App.Toolbar"
         android:layout_width="match_parent"
-        android:layout_height="wrap_content"
+        android:layout_height="56dp"
         android:background="?attr/colorSurface"
         app:navigationIcon="?attr/homeAsUpIndicator"
-        app:title="@string/settings"
-        app:titleTextAppearance="@style/TextAppearance.Material3.TitleLarge" />
+        app:title="@string/settings" />
 
     <androidx.core.widget.NestedScrollView
         android:layout_width="match_parent"

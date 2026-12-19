@@ -53,4 +53,14 @@
         <item name="android:textSize">16sp</item>
         <item name="iconSize">20dp</item>
     </style>
+
+    <!-- 标准 56dp Toolbar，主界面与设置页共用，避免 Material3 默认偏高 -->
+    <style name="Widget.App.Toolbar" parent="Widget.Material3.Toolbar">
+        <item name="android:minHeight">56dp</item>
+        <item name="titleTextAppearance">@style/TextAppearance.App.ToolbarTitle</item>
+    </style>
+
+    <style name="TextAppearance.App.ToolbarTitle" parent="TextAppearance.Material3.TitleLarge">
+        <item name="android:textSize">20sp</item>
+    </style>
 </resources>

@@ -178,7 +178,8 @@ class MainActivity : AppCompatActivity() {
 
     private fun setupListeners() {
         binding.btnAction.setOnClickListener { onActionClick() }
-        binding.btnCopyPassword.setOnClickListener { copyGeneratedPassword() }
+        binding.btnCopyPassword.setOnClickListener { copyPassword() }
+        binding.btnClearPassword.setOnClickListener { clearPassword() }
         binding.btnPickFile.setOnClickListener { pickSourceForCurrentOperation() }
         binding.btnCopyInput.setOnClickListener { copyInput() }
         binding.btnPasteInput.setOnClickListener { pasteInput() }
@@ -374,7 +375,8 @@ class MainActivity : AppCompatActivity() {
         binding.btnAction.setIconResource(
             if (operation == Operation.ENCRYPT) R.drawable.ic_lock else R.drawable.ic_lock_open
         )
-        binding.btnCopyPassword.isEnabled = enabled && autoPasswordState != null
+        binding.btnCopyPassword.isEnabled = enabled
+        binding.btnClearPassword.isEnabled = enabled
         binding.toolbar.menu.findItem(R.id.action_settings)?.isEnabled = enabled
     }
 
@@ -710,17 +712,30 @@ class MainActivity : AppCompatActivity() {
     private fun refreshAutoPasswordUi() {
         if (!::binding.isInitialized) return
         val active = autoPasswordState != null
-        binding.autoPasswordRow.isVisible = active
-        binding.btnCopyPassword.isEnabled = active && !processing
+        // 复制/清空按钮常驻；只有“已生成随机后缀”的提示按状态显示。
+        binding.autoPasswordStatus.isVisible = active
+        binding.btnCopyPassword.isEnabled = !processing
+        binding.btnClearPassword.isEnabled = !processing
     }
 
-    private fun copyGeneratedPassword() {
-        val state = autoPasswordState ?: return
+    /** 常驻“复制口令”：复制当前口令框完整内容（无论是否为自动随机后缀），并纳入剪贴板限时清理。 */
+    private fun copyPassword() {
         val current = binding.keyEdit.text?.toString().orEmpty()
-        if (current != state.full) return
+        if (current.isEmpty()) {
+            showMsg(R.string.msg_need_key)
+            binding.keyEdit.requestFocus()
+            return
+        }
         copyToClipboard(current)
         scheduleClipboardClear(current)
         showMsg(R.string.msg_password_copied)
+    }
+
+    /** 常驻“清空”：清空口令框；文本监听器会同步清除自动后缀状态并隐藏状态提示。 */
+    private fun clearPassword() {
+        binding.keyEdit.text?.clear()
+        autoPasswordState = null
+        refreshAutoPasswordUi()
     }
 
     private fun pickSourceForCurrentOperation() {
